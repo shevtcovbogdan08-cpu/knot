@@ -18,19 +18,19 @@ from aiogram.types import (
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from aiohttp import web
 
-# ============ НАСТРОЙКИ ============
-BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-WEBAPP_URL = os.getenv("WEBAPP_URL", "")
-WEBAPP_MENU_URL = (WEBAPP_URL + "?v=3") if WEBAPP_URL else ""
+# ============ НАСТРОЙКИ (захардкожено) ============
+BOT_TOKEN = "8655854186:AAFvMUovXhs09QOusCcQ6grU9QarirOtjVY"
+WEBAPP_URL = "https://bot-1791632515-5832-sheva12.bothost.tech"
+WEBAPP_MENU_URL = WEBAPP_URL + "?v=3"
 WEBHOOK_PATH = "/webhook"
-WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "knot-secret-2026")
+WEBHOOK_SECRET = "knot-secret-2026"
 PORT = int(os.getenv("PORT", 3000))
 DB_PATH = "knot.db"
 UPLOAD_DIR = "uploads"
 MAX_PHOTO_SIZE = 5 * 1024 * 1024
 
-if not BOT_TOKEN:
-    raise RuntimeError("BOT_TOKEN не задан")
+if not BOT_TOKEN or BOT_TOKEN.startswith("СЮДА"):
+    raise RuntimeError("BOT_TOKEN не задан — вставь свой токен от @BotFather")
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
@@ -668,10 +668,6 @@ async def on_startup(app):
     init_db()
     logging.info("🗄️ БД инициализирована")
 
-    if not WEBAPP_URL:
-        logging.warning("WEBAPP_URL пустой — webhook не установлен")
-        return
-
     webhook_url = f"{WEBAPP_URL.rstrip('/')}{WEBHOOK_PATH}"
     await bot.set_webhook(url=webhook_url, secret_token=WEBHOOK_SECRET,
                           drop_pending_updates=True)
@@ -718,7 +714,6 @@ def create_app():
     app.router.add_get("/api/users/{user_id}", api_user_detail)
     app.router.add_post("/api/users/{user_id}/follow", api_follow)
 
-    # ВАЖНО: index.html теперь ищется в КОРНЕ репозитория (рядом с main.py)
     base_dir = os.path.dirname(os.path.abspath(__file__))
     index_file = os.path.join(base_dir, "index.html")
 
