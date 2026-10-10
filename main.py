@@ -3,6 +3,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import sqlite3
 import uuid
 from urllib.parse import parse_qsl
@@ -20,7 +21,7 @@ from aiohttp import web
 
 BOT_TOKEN = "8655854186:AAFvMUovXhs09QOusCcQ6grU9QarirOtjVY"
 WEBAPP_URL = "https://bot-1791632515-5832-sheva12.bothost.tech"
-WEBAPP_MENU_URL = WEBAPP_URL + "?v=13"
+WEBAPP_MENU_URL = WEBAPP_URL + "?v=16"
 WEBHOOK_PATH = "/webhook"
 WEBHOOK_SECRET = "knot-secret-2026"
 PORT = int(os.getenv("PORT", 3000))
@@ -81,6 +82,8 @@ def init_db():
             group_id INTEGER,
             text TEXT NOT NULL DEFAULT '',
             photo_url TEXT, voice_url TEXT, video_url TEXT,
+            file_url TEXT, file_name TEXT, file_size INTEGER DEFAULT 0,
+            geo_lat REAL, geo_lon REAL,
             reply_to INTEGER, edited INTEGER DEFAULT 0,
             is_read INTEGER DEFAULT 0, is_sticker INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -133,12 +136,18 @@ def init_db():
             "ALTER TABLE messages ADD COLUMN edited INTEGER DEFAULT 0",
             "ALTER TABLE messages ADD COLUMN is_sticker INTEGER DEFAULT 0",
             "ALTER TABLE messages ADD COLUMN group_id INTEGER",
+            "ALTER TABLE messages ADD COLUMN file_url TEXT",
+            "ALTER TABLE messages ADD COLUMN file_name TEXT",
+            "ALTER TABLE messages ADD COLUMN file_size INTEGER DEFAULT 0",
+            "ALTER TABLE messages ADD COLUMN geo_lat REAL",
+            "ALTER TABLE messages ADD COLUMN geo_lon REAL",
             "ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0",
             "ALTER TABLE users ADD COLUMN last_seen TIMESTAMP",
             "ALTER TABLE users ADD COLUMN chat_color TEXT DEFAULT ''",
             "ALTER TABLE dialog_states ADD COLUMN label TEXT DEFAULT ''",
             "ALTER TABLE dialog_states ADD COLUMN muted INTEGER DEFAULT 0",
             "ALTER TABLE dialog_states ADD COLUMN wallpaper TEXT DEFAULT ''",
+            "ALTER TABLE groups ADD COLUMN photo_url TEXT",
         ]:
             try:
                 db.execute(sql)
@@ -280,7 +289,8 @@ def get_dialogs(user_id, include_archived=False):
             SELECT u.id, u.tg_id, u.username, u.first_name, u.last_name, u.photo_url, u.bio,
                    u.is_verified, u.last_seen,
                    m.text AS last_text, m.photo_url AS last_photo,
-                   m.voice_url AS last_voice, m.video_url AS last_video, m.is_sticker AS last_sticker,
+                   m.voice_url AS last_voice, m.video_url AS last_video,
+                   m.is_sticker AS last_sticker, m.file_url AS last_file,
                    m.from_user_id AS last_from, m.created_at AS last_at,
                    (SELECT COUNT(*) FROM messages
                     WHERE from_user_id = u.id AND to_user_id = ? AND is_read = 0 AND group_id IS NULL) AS unread,
@@ -304,7 +314,7 @@ def get_dialogs(user_id, include_archived=False):
                          "is_verified": bool(r["is_verified"]), "last_seen": r["last_seen"]},
                 "last_text": r["last_text"], "last_photo": r["last_photo"],
                 "last_voice": r["last_voice"], "last_video": r["last_video"],
-                "last_sticker": r["last_sticker"],
+                "last_sticker": r["last_sticker"], "last_file": r["last_file"],
                 "last_from": r["last_from"], "last_at": r["last_at"],
                 "unread": r["unread"],
                 "pinned": bool(r["pinned"]), "archived": bool(r["archived"]),
@@ -340,6 +350,11 @@ def _msg_dict(r, user_id):
             "photo_url": r["photo_url"],
             "voice_url": r["voice_url"] if "voice_url" in r.keys() else None,
             "video_url": r["video_url"] if "video_url" in r.keys() else None,
+            "file_url": r["file_url"] if "file_url" in r.keys() else None,
+            "file_name": r["file_name"] if "file_name" in r.keys() else None,
+            "file_size": r["file_size"] if "file_size" in r.keys() else 0,
+            "geo_lat": r["geo_lat"] if "geo_lat" in r.keys() else None,
+            "geo_lon": r["geo_lon"] if "geo_lon" in r.keys() else None,
             "is_sticker": bool(r["is_sticker"]) if "is_sticker" in r.keys() else False,
             "reply_to": r["reply_to"],
             "edited": bool(r["edited"]) if "edited" in r.keys() else False,
@@ -379,12 +394,14 @@ def get_new_messages(user_id, other_id, after_id):
 
 
 def send_message(from_id, to_id, text, photo_url=None, voice_url=None, video_url=None,
-                 reply_to=None, is_sticker=False):
+                 reply_to=None, is_sticker=False, file_url=None, file_name=None,
+                 file_size=0, geo_lat=None, geo_lon=None):
     with _conn() as db:
         cur = db.execute(
-            "INSERT INTO messages (from_user_id, to_user_id, text, photo_url, voice_url, video_url, reply_to, is_sticker) "
-            "VALUES (?,?,?,?,?,?,?,?)",
-            (from_id, to_id, text or "", photo_url, voice_url, video_url, reply_to, 1 if is_sticker else 0))
+            "INSERT INTO messages (from_user_id, to_user_id, text, photo_url, voice_url, video_url, reply_to, is_sticker, file_url, file_name, file_size, geo_lat, geo_lon) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (from_id, to_id, text or "", photo_url, voice_url, video_url, reply_to,
+             1 if is_sticker else 0, file_url, file_name, file_size or 0, geo_lat, geo_lon))
         db.commit()
         cur = db.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,))
         return _msg_dict(cur.fetchone(), from_id)
@@ -622,12 +639,14 @@ def remove_group_member(gid, uid):
 
 
 def send_group_message(gid, from_id, text, photo_url=None, voice_url=None, video_url=None,
-                       reply_to=None, is_sticker=False):
+                       reply_to=None, is_sticker=False, file_url=None, file_name=None,
+                       file_size=0, geo_lat=None, geo_lon=None):
     with _conn() as db:
         cur = db.execute(
-            "INSERT INTO messages (from_user_id, to_user_id, group_id, text, photo_url, voice_url, video_url, reply_to, is_sticker) "
-            "VALUES (?,0,?,?,?,?,?,?,?)",
-            (from_id, gid, text or "", photo_url, voice_url, video_url, reply_to, 1 if is_sticker else 0))
+            "INSERT INTO messages (from_user_id, to_user_id, group_id, text, photo_url, voice_url, video_url, reply_to, is_sticker, file_url, file_name, file_size, geo_lat, geo_lon) "
+            "VALUES (?,0,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (from_id, gid, text or "", photo_url, voice_url, video_url, reply_to,
+             1 if is_sticker else 0, file_url, file_name, file_size or 0, geo_lat, geo_lon))
         db.commit()
         cur = db.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,))
         return _msg_dict(cur.fetchone(), from_id)
@@ -699,16 +718,17 @@ async def current_user(request):
                               u.get("last_name", ""), u.get("photo_url", ""))
 
 
-async def _upload(request, field_name, max_mb, ok_exts, resp_key, default_ext):
+async def _upload(request, field_name, max_mb, ok_exts, resp_key, default_ext, keep_name=False):
     user = await current_user(request)
     if not user: return jr({"error": "unauthorized"}, 401)
     reader = await request.multipart()
     field = await reader.next()
     if not field or field.name != field_name:
         return jr({"error": f"field '{field_name}' expected"}, 400)
+    orig_name = (field.filename or "file")[:100] if keep_name else None
     ext = default_ext
     if field.filename and "." in field.filename:
-        ext = field.filename.rsplit(".", 1)[-1].lower()[:5]
+        ext = field.filename.rsplit(".", 1)[-1].lower()[:8]
     if ext not in ok_exts: ext = default_ext
     fname = f"{uuid.uuid4().hex}.{ext}"
     fpath = os.path.join(UPLOAD_DIR, fname)
@@ -722,7 +742,11 @@ async def _upload(request, field_name, max_mb, ok_exts, resp_key, default_ext):
                 f.close(); os.remove(fpath)
                 return jr({"error": f"too large (max {max_mb} MB)"}, 413)
             f.write(chunk)
-    return jr({resp_key: f"/uploads/{fname}"})
+    result = {resp_key: f"/uploads/{fname}"}
+    if keep_name:
+        result["file_name"] = orig_name
+        result["file_size"] = size
+    return jr(result)
 
 
 # ═══════════════════════════ API ═══════════════════════════
@@ -815,26 +839,31 @@ async def api_send_message(request):
     video_url = data.get("video_url")
     reply_to = data.get("reply_to")
     is_sticker = bool(data.get("is_sticker"))
-    if not text and not photo_url and not voice_url and not video_url:
+    file_url = data.get("file_url")
+    file_name = data.get("file_name")
+    file_size = int(data.get("file_size") or 0)
+    geo_lat = data.get("geo_lat")
+    geo_lon = data.get("geo_lon")
+    if not any([text, photo_url, voice_url, video_url, file_url, geo_lat is not None]):
         return jr({"error": "empty message"}, 400)
-    if len(text) > 4000:
-        return jr({"error": "text too long"}, 400)
+    if len(text) > 4000: return jr({"error": "text too long"}, 400)
     target = get_user_by_id(to_id)
     if not target: return jr({"error": "user not found"}, 404)
-    if is_blocked(to_id, user["id"]):
-        return jr({"error": "you are blocked"}, 403)
-    msg = send_message(user["id"], to_id, text, photo_url, voice_url, video_url, reply_to, is_sticker)
+    if is_blocked(to_id, user["id"]): return jr({"error": "you are blocked"}, 403)
+    msg = send_message(user["id"], to_id, text, photo_url, voice_url, video_url, reply_to, is_sticker,
+                       file_url, file_name, file_size, geo_lat, geo_lon)
     if to_id == user["id"]:
         return jr({"message": msg})
     st = _get_state(to_id, user["id"])
-    if st["muted"]:
-        return jr({"message": msg})
+    if st["muted"]: return jr({"message": msg})
+    # Превью БЕЗ текста
     if is_sticker: preview = "⭐ Стикер"
     elif video_url: preview = "🎬 Кружок"
     elif voice_url: preview = "🎤 Голосовое"
+    elif file_url: preview = "📎 Файл"
+    elif geo_lat is not None: preview = "📍 Геолокация"
     elif photo_url and not text: preview = "📷 Фото"
-    elif text.startswith("ENC:"): preview = "🔒 Зашифрованное сообщение"
-    else: preview = text[:100] + ("…" if len(text) > 100 else "")
+    else: preview = "💬 Новое сообщение"
     await notify(target["tg_id"], f"💬 <b>{user['first_name'] or 'Кто-то'}</b>\n{preview}", chat_with=user["id"])
     return jr({"message": msg})
 
@@ -964,18 +993,49 @@ async def api_user_detail(request):
 
 
 async def api_upload_photo(request):
-    return await _upload(request, "photo", 5, ("jpg", "jpeg", "png", "gif", "webp"), "photo_url", "jpg")
+    return await _upload(request, "photo", 5, ("jpg","jpeg","png","gif","webp"), "photo_url", "jpg")
 
 
 async def api_upload_voice(request):
-    return await _upload(request, "voice", 10, ("webm", "ogg", "mp3", "m4a", "wav"), "voice_url", "webm")
+    return await _upload(request, "voice", 10, ("webm","ogg","mp3","m4a","wav"), "voice_url", "webm")
 
 
 async def api_upload_video(request):
-    return await _upload(request, "video", 20, ("webm", "mp4", "mov"), "video_url", "webm")
+    return await _upload(request, "video", 20, ("webm","mp4","mov"), "video_url", "webm")
 
 
-# ─── Groups API ───
+async def api_upload_file(request):
+    return await _upload(request, "file", 50, ("pdf","doc","docx","xls","xlsx","ppt","pptx","zip","rar","7z","tar","gz","txt","md","csv","json","mp3","wav","mp4","mov","bin"), "file_url", "bin", keep_name=True)
+
+
+async def api_og_preview(request):
+    user = await current_user(request)
+    if not user: return jr({"error": "unauthorized"}, 401)
+    url = (request.query.get("url") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return jr({"error": "bad url"}, 400)
+    try:
+        import aiohttp as ah
+        async with ah.ClientSession(timeout=ah.ClientTimeout(total=6)) as s:
+            async with s.get(url, allow_redirects=True, headers={"User-Agent": "Mozilla/5.0"}) as r:
+                if r.status >= 400: return jr({"error": "fetch failed"}, 400)
+                html = (await r.text(errors="ignore"))[:50000]
+    except Exception as e:
+        return jr({"error": str(e)}, 400)
+    def meta(prop):
+        m = re.search(rf'<meta[^>]+(?:property|name)=["\']{re.escape(prop)}["\'][^>]+content=["\']([^"\']+)["\']', html, re.I)
+        if not m:
+            m = re.search(rf'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']{re.escape(prop)}["\']', html, re.I)
+        return m.group(1) if m else None
+    title = meta("og:title") or (re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S) or [None, None])[1]
+    desc = meta("og:description") or meta("description")
+    image = meta("og:image")
+    site = meta("og:site_name")
+    return jr({"title": (title or "").strip()[:200], "desc": (desc or "").strip()[:300],
+               "image": image, "site": (site or "").strip()[:100], "url": url})
+
+
+# Groups API
 async def api_groups(request):
     user = await current_user(request)
     if not user: return jr({"error": "unauthorized"}, 401)
@@ -1014,12 +1074,20 @@ async def api_group_send(request):
     data = await request.json()
     msg = send_group_message(gid, user["id"], (data.get("text") or "").strip(),
                              data.get("photo_url"), data.get("voice_url"), data.get("video_url"),
-                             data.get("reply_to"), bool(data.get("is_sticker")))
+                             data.get("reply_to"), bool(data.get("is_sticker")),
+                             data.get("file_url"), data.get("file_name"), int(data.get("file_size") or 0),
+                             data.get("geo_lat"), data.get("geo_lon"))
     g = get_group_by_id(gid)
     members = get_group_members(gid)
     name = user["first_name"] or "Кто-то"
     gname = g["name"] if g else "Группа"
-    preview = data.get("text", "")[:80] if data.get("text") else "📎 Вложение"
+    if data.get("video_url"): preview = "🎬 Кружок"
+    elif data.get("voice_url"): preview = "🎤 Голосовое"
+    elif data.get("file_url"): preview = "📎 Файл"
+    elif data.get("geo_lat") is not None: preview = "📍 Геолокация"
+    elif data.get("photo_url"): preview = "📷 Фото"
+    elif data.get("is_sticker"): preview = "⭐ Стикер"
+    else: preview = "💬 Новое сообщение"
     for m in members:
         if m["id"] == user["id"]: continue
         st = _get_state(m["id"], -gid)
@@ -1067,7 +1135,76 @@ async def api_group_add_member(request):
     return jr({"ok": True, "members": get_group_members(gid)})
 
 
-# ═══════════════════════════ BOT ═══════════════════════════
+async def api_group_rename(request):
+    user = await current_user(request)
+    if not user: return jr({"error": "unauthorized"}, 401)
+    gid = int(request.match_info["group_id"])
+    if not is_group_member(gid, user["id"]): return jr({"error": "not a member"}, 403)
+    data = await request.json()
+    name = (data.get("name") or "").strip()
+    if not name or len(name) > 60: return jr({"error": "bad name"}, 400)
+    with _conn() as db:
+        db.execute("UPDATE groups SET name = ? WHERE id = ?", (name, gid))
+        db.commit()
+    return jr({"ok": True, "name": name})
+
+
+async def api_group_avatar(request):
+    user = await current_user(request)
+    if not user: return jr({"error": "unauthorized"}, 401)
+    gid = int(request.match_info["group_id"])
+    if not is_group_member(gid, user["id"]): return jr({"error": "not a member"}, 403)
+    data = await request.json()
+    photo_url = (data.get("photo_url") or "").strip()
+    with _conn() as db:
+        db.execute("UPDATE groups SET photo_url = ? WHERE id = ?", (photo_url or None, gid))
+        db.commit()
+    return jr({"ok": True, "photo_url": photo_url})
+
+
+async def api_group_kick(request):
+    user = await current_user(request)
+    if not user: return jr({"error": "unauthorized"}, 401)
+    gid = int(request.match_info["group_id"])
+    if not is_group_member(gid, user["id"]): return jr({"error": "not a member"}, 403)
+    data = await request.json()
+    target = int(data.get("user_id") or 0)
+    if not target: return jr({"error": "user_id required"}, 400)
+    if target == user["id"]: return jr({"error": "cannot kick yourself"}, 400)
+    remove_group_member(gid, target)
+    return jr({"ok": True, "members": get_group_members(gid)})
+
+
+async def api_group_pin(request):
+    user = await current_user(request)
+    if not user: return jr({"error": "unauthorized"}, 401)
+    gid = int(request.match_info["group_id"])
+    if not is_group_member(gid, user["id"]): return jr({"error": "not a member"}, 403)
+    data = await request.json()
+    mid = data.get("message_id")
+    with _conn() as db:
+        db.execute("DELETE FROM pinned_messages WHERE user_id = 0 AND other_id = ?", (gid,))
+        if mid is not None:
+            db.execute("INSERT INTO pinned_messages (user_id, other_id, message_id) VALUES (0, ?, ?)", (gid, int(mid)))
+        db.commit()
+    return jr({"ok": True})
+
+
+async def api_group_pinned(request):
+    user = await current_user(request)
+    if not user: return jr({"error": "unauthorized"}, 401)
+    gid = int(request.match_info["group_id"])
+    if not is_group_member(gid, user["id"]): return jr({"error": "not a member"}, 403)
+    with _conn() as db:
+        cur = db.execute("SELECT message_id FROM pinned_messages WHERE user_id = 0 AND other_id = ?", (gid,))
+        row = cur.fetchone()
+        if not row: return jr({"pinned": None})
+        cur = db.execute("SELECT * FROM messages WHERE id = ?", (row["message_id"],))
+        r = cur.fetchone()
+        return jr({"pinned": _msg_dict(r, user["id"]) if r else None})
+
+
+# BOT
 def open_app_kb():
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="💬 Открыть Knot", web_app=WebAppInfo(url=WEBAPP_MENU_URL))]])
@@ -1085,10 +1222,7 @@ async def cmd_start(msg: Message):
 
 @dp.message(Command("help"))
 async def cmd_help(msg: Message):
-    await msg.answer("<b>Что умеет Knot:</b>\n\n"
-                     "• Личные чаты\n• Группы до 10 человек\n• Голосовые и кружки\n"
-                     "• Шифрование текста\n• Медиа-галерея\n\n"
-                     "Открыть: /start")
+    await msg.answer("<b>Что умеет Knot:</b>\n\n• Личные чаты\n• Группы до 10 человек\n• Голосовые и кружки\n• Файлы, фото, геолокация\n• Шифрование текста\n• OG-превью ссылок\n\nОткрыть: /start")
 
 
 @dp.message(Command("about"))
@@ -1122,7 +1256,7 @@ async def on_shutdown(app):
 
 
 def create_app():
-    app = web.Application(client_max_size=25 * 1024 * 1024)
+    app = web.Application(client_max_size=60 * 1024 * 1024)
     handler = SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=WEBHOOK_SECRET)
     handler.register(app, path=WEBHOOK_PATH)
     setup_application(app, dp, bot=bot)
@@ -1154,6 +1288,8 @@ def create_app():
     r.add_post("/api/upload", api_upload_photo)
     r.add_post("/api/upload-voice", api_upload_voice)
     r.add_post("/api/upload-video", api_upload_video)
+    r.add_post("/api/upload-file", api_upload_file)
+    r.add_get("/api/og-preview", api_og_preview)
     r.add_get("/api/users", api_users)
     r.add_get("/api/search", api_search_users)
     r.add_get("/api/users/{user_id}", api_user_detail)
@@ -1168,6 +1304,11 @@ def create_app():
     r.add_get("/api/groups/{group_id}/new", api_group_new_messages)
     r.add_post("/api/groups/{group_id}/members", api_group_add_member)
     r.add_post("/api/groups/{group_id}/leave", api_group_leave)
+    r.add_post("/api/groups/{group_id}/rename", api_group_rename)
+    r.add_post("/api/groups/{group_id}/avatar", api_group_avatar)
+    r.add_post("/api/groups/{group_id}/kick", api_group_kick)
+    r.add_post("/api/groups/{group_id}/pin", api_group_pin)
+    r.add_get("/api/groups/{group_id}/pinned", api_group_pinned)
 
     base_dir = os.path.dirname(os.path.abspath(__file__))
     index_file = os.path.join(base_dir, "index.html")
