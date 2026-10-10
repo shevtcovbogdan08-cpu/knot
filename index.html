@@ -202,6 +202,27 @@ tg.expand();
 tg.setHeaderColor('secondary_bg_color');
 
 const INIT_DATA = tg.initData;
+
+// Если открыто вне Telegram — показываем красивую заглушку
+if (!INIT_DATA) {
+  document.body.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:center;
+                min-height:100vh;padding:24px;text-align:center;
+                font-family:-apple-system,BlinkMacSystemFont,sans-serif;
+                background:#fff;color:#000;">
+      <div>
+        <div style="font-size:72px;margin-bottom:20px;">⚡️</div>
+        <h2 style="margin-bottom:12px;font-size:24px;">Knot</h2>
+        <p style="color:#888;font-size:15px;line-height:1.6;max-width:280px;">
+          Это приложение работает только внутри Telegram.<br><br>
+          Открой бота <b>@KnotAppBot</b><br>и нажми <b>«⚡️ Открыть Knot»</b>
+        </p>
+      </div>
+    </div>
+  `;
+  throw new Error('Knot is only available inside Telegram');
+}
+
 let feedFilter = 'all';
 
 async function api(path, opts = {}) {
