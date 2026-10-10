@@ -18,10 +18,9 @@ from aiogram.types import (
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from aiohttp import web
 
-# ============ НАСТРОЙКИ ============
 BOT_TOKEN = "8655854186:AAFvMUovXhs09QOusCcQ6grU9QarirOtjVY"
 WEBAPP_URL = "https://bot-1791632515-5832-sheva12.bothost.tech"
-WEBAPP_MENU_URL = WEBAPP_URL + "?v=8"
+WEBAPP_MENU_URL = WEBAPP_URL + "?v=9"
 WEBHOOK_PATH = "/webhook"
 WEBHOOK_SECRET = "knot-secret-2026"
 PORT = int(os.getenv("PORT", 3000))
@@ -32,10 +31,8 @@ if not BOT_TOKEN or BOT_TOKEN.startswith("СЮДА"):
     raise RuntimeError("BOT_TOKEN не задан")
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
-
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
-
 bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
 
@@ -79,9 +76,11 @@ def init_db():
         CREATE TABLE IF NOT EXISTS messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             from_user_id INTEGER NOT NULL, to_user_id INTEGER NOT NULL,
-            text TEXT NOT NULL DEFAULT '', photo_url TEXT, voice_url TEXT, reply_to INTEGER,
-            edited INTEGER DEFAULT 0,
+            text TEXT NOT NULL DEFAULT '',
+            photo_url TEXT, voice_url TEXT, video_url TEXT,
+            reply_to INTEGER, edited INTEGER DEFAULT 0,
             is_read INTEGER DEFAULT 0,
+            is_sticker INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
         CREATE INDEX IF NOT EXISTS idx_msg_from_to ON messages(from_user_id, to_user_id);
@@ -93,6 +92,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS dialog_states (
             user_id INTEGER NOT NULL, other_id INTEGER NOT NULL,
             pinned INTEGER DEFAULT 0, archived INTEGER DEFAULT 0,
+            label TEXT DEFAULT '', muted INTEGER DEFAULT 0,
             PRIMARY KEY (user_id, other_id)
         );
         CREATE TABLE IF NOT EXISTS typing (
@@ -104,11 +104,15 @@ def init_db():
         for sql in [
             "ALTER TABLE messages ADD COLUMN photo_url TEXT",
             "ALTER TABLE messages ADD COLUMN voice_url TEXT",
+            "ALTER TABLE messages ADD COLUMN video_url TEXT",
             "ALTER TABLE messages ADD COLUMN reply_to INTEGER",
             "ALTER TABLE messages ADD COLUMN edited INTEGER DEFAULT 0",
+            "ALTER TABLE messages ADD COLUMN is_sticker INTEGER DEFAULT 0",
             "ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0",
             "ALTER TABLE users ADD COLUMN last_seen TIMESTAMP",
             "ALTER TABLE users ADD COLUMN chat_color TEXT DEFAULT ''",
+            "ALTER TABLE dialog_states ADD COLUMN label TEXT DEFAULT ''",
+            "ALTER TABLE dialog_states ADD COLUMN muted INTEGER DEFAULT 0",
         ]:
             try:
                 db.execute(sql)
@@ -182,36 +186,54 @@ def search_users(current_user_id, q, limit=50):
         return [_user_dict(r) for r in cur.fetchall()]
 
 
-def toggle_pin(user_id, other_id):
+def _get_state(user_id, other_id):
     with _conn() as db:
-        cur = db.execute("SELECT pinned FROM dialog_states WHERE user_id = ? AND other_id = ?",
+        cur = db.execute("SELECT * FROM dialog_states WHERE user_id = ? AND other_id = ?",
                          (user_id, other_id))
-        row = cur.fetchone()
-        new_val = 0 if (row and row["pinned"]) else 1
-        if row:
-            db.execute("UPDATE dialog_states SET pinned = ? WHERE user_id = ? AND other_id = ?",
-                       (new_val, user_id, other_id))
-        else:
-            db.execute("INSERT INTO dialog_states (user_id, other_id, pinned) VALUES (?,?,?)",
-                       (user_id, other_id, new_val))
+        r = cur.fetchone()
+        return dict(r) if r else {"pinned": 0, "archived": 0, "label": "", "muted": 0}
+
+
+def _update_state(user_id, other_id, **kwargs):
+    with _conn() as db:
+        cur = db.execute("SELECT 1 FROM dialog_states WHERE user_id = ? AND other_id = ?",
+                         (user_id, other_id))
+        exists = cur.fetchone()
+        if not exists:
+            db.execute("INSERT INTO dialog_states (user_id, other_id) VALUES (?,?)",
+                       (user_id, other_id))
+        sets = ", ".join(f"{k} = ?" for k in kwargs)
+        vals = list(kwargs.values()) + [user_id, other_id]
+        db.execute(f"UPDATE dialog_states SET {sets} WHERE user_id = ? AND other_id = ?", vals)
         db.commit()
-        return {"pinned": bool(new_val)}
+
+
+def toggle_pin(user_id, other_id):
+    st = _get_state(user_id, other_id)
+    new_val = 0 if st["pinned"] else 1
+    _update_state(user_id, other_id, pinned=new_val)
+    return {"pinned": bool(new_val)}
 
 
 def toggle_archive(user_id, other_id):
-    with _conn() as db:
-        cur = db.execute("SELECT archived FROM dialog_states WHERE user_id = ? AND other_id = ?",
-                         (user_id, other_id))
-        row = cur.fetchone()
-        new_val = 0 if (row and row["archived"]) else 1
-        if row:
-            db.execute("UPDATE dialog_states SET archived = ? WHERE user_id = ? AND other_id = ?",
-                       (new_val, user_id, other_id))
-        else:
-            db.execute("INSERT INTO dialog_states (user_id, other_id, archived) VALUES (?,?,?)",
-                       (user_id, other_id, new_val))
-        db.commit()
-        return {"archived": bool(new_val)}
+    st = _get_state(user_id, other_id)
+    new_val = 0 if st["archived"] else 1
+    _update_state(user_id, other_id, archived=new_val)
+    return {"archived": bool(new_val)}
+
+
+def toggle_mute(user_id, other_id):
+    st = _get_state(user_id, other_id)
+    new_val = 0 if st["muted"] else 1
+    _update_state(user_id, other_id, muted=new_val)
+    return {"muted": bool(new_val)}
+
+
+def set_label(user_id, other_id, label):
+    if label not in ("", "important", "work", "personal", "family"):
+        label = ""
+    _update_state(user_id, other_id, label=label)
+    return {"label": label}
 
 
 def get_dialogs(user_id, include_archived=False):
@@ -225,12 +247,16 @@ def get_dialogs(user_id, include_archived=False):
             )
             SELECT u.id, u.tg_id, u.username, u.first_name, u.last_name, u.photo_url, u.bio,
                    u.is_verified, u.last_seen,
-                   m.text AS last_text, m.photo_url AS last_photo, m.voice_url AS last_voice,
+                   m.text AS last_text, m.photo_url AS last_photo,
+                   m.voice_url AS last_voice, m.video_url AS last_video,
+                   m.is_sticker AS last_sticker,
                    m.from_user_id AS last_from, m.created_at AS last_at,
                    (SELECT COUNT(*) FROM messages
                     WHERE from_user_id = u.id AND to_user_id = ? AND is_read = 0) AS unread,
                    COALESCE(ds.pinned, 0) AS pinned,
-                   COALESCE(ds.archived, 0) AS archived
+                   COALESCE(ds.archived, 0) AS archived,
+                   COALESCE(ds.label, '') AS label,
+                   COALESCE(ds.muted, 0) AS muted
             FROM partners p
             JOIN users u ON u.id = p.other_id
             JOIN messages m ON m.id = p.last_msg_id
@@ -245,10 +271,12 @@ def get_dialogs(user_id, include_archived=False):
                          "photo_url": r["photo_url"], "bio": r["bio"],
                          "is_verified": bool(r["is_verified"]), "last_seen": r["last_seen"]},
                 "last_text": r["last_text"], "last_photo": r["last_photo"],
-                "last_voice": r["last_voice"],
+                "last_voice": r["last_voice"], "last_video": r["last_video"],
+                "last_sticker": r["last_sticker"],
                 "last_from": r["last_from"], "last_at": r["last_at"],
                 "unread": r["unread"],
                 "pinned": bool(r["pinned"]), "archived": bool(r["archived"]),
+                "label": r["label"], "muted": bool(r["muted"]),
             })
         return [d for d in result if d["archived"] == include_archived]
 
@@ -276,8 +304,11 @@ def _attach_reactions(db, user_id, msgs):
 
 def _msg_dict(r, user_id):
     return {"id": r["id"], "from_user_id": r["from_user_id"], "to_user_id": r["to_user_id"],
-            "text": r["text"] or "", "photo_url": r["photo_url"],
+            "text": r["text"] or "",
+            "photo_url": r["photo_url"],
             "voice_url": r["voice_url"] if "voice_url" in r.keys() else None,
+            "video_url": r["video_url"] if "video_url" in r.keys() else None,
+            "is_sticker": bool(r["is_sticker"]) if "is_sticker" in r.keys() else False,
             "reply_to": r["reply_to"],
             "edited": bool(r["edited"]) if "edited" in r.keys() else False,
             "created_at": r["created_at"], "is_mine": r["from_user_id"] == user_id,
@@ -314,11 +345,13 @@ def get_new_messages(user_id, other_id, after_id):
         return msgs
 
 
-def send_message(from_id, to_id, text, photo_url=None, voice_url=None, reply_to=None):
+def send_message(from_id, to_id, text, photo_url=None, voice_url=None, video_url=None,
+                 reply_to=None, is_sticker=False):
     with _conn() as db:
         cur = db.execute(
-            "INSERT INTO messages (from_user_id, to_user_id, text, photo_url, voice_url, reply_to) VALUES (?,?,?,?,?,?)",
-            (from_id, to_id, text or "", photo_url, voice_url, reply_to))
+            "INSERT INTO messages (from_user_id, to_user_id, text, photo_url, voice_url, video_url, reply_to, is_sticker) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (from_id, to_id, text or "", photo_url, voice_url, video_url, reply_to, 1 if is_sticker else 0))
         db.commit()
         cur = db.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,))
         return _msg_dict(cur.fetchone(), from_id)
@@ -462,7 +495,6 @@ async def current_user(request):
                               u.get("last_name", ""), u.get("photo_url", ""))
 
 
-# ============ API ============
 async def api_me(request):
     user = await current_user(request)
     if not user:
@@ -520,6 +552,29 @@ async def api_archive_dialog(request):
     return jr(toggle_archive(user["id"], other_id))
 
 
+async def api_mute_dialog(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    try:
+        other_id = int(request.match_info["user_id"])
+    except (KeyError, ValueError):
+        return jr({"error": "bad user id"}, 400)
+    return jr(toggle_mute(user["id"], other_id))
+
+
+async def api_label_dialog(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    try:
+        other_id = int(request.match_info["user_id"])
+    except (KeyError, ValueError):
+        return jr({"error": "bad user id"}, 400)
+    data = await request.json()
+    return jr(set_label(user["id"], other_id, (data.get("label") or "").strip()))
+
+
 async def api_messages(request):
     user = await current_user(request)
     if not user:
@@ -548,19 +603,29 @@ async def api_send_message(request):
     text = (data.get("text") or "").strip()
     photo_url = data.get("photo_url")
     voice_url = data.get("voice_url")
+    video_url = data.get("video_url")
     reply_to = data.get("reply_to")
-    if not text and not photo_url and not voice_url:
+    is_sticker = bool(data.get("is_sticker"))
+    if not text and not photo_url and not voice_url and not video_url:
         return jr({"error": "empty message"}, 400)
     if len(text) > 4000:
         return jr({"error": "text too long"}, 400)
     target = get_user_by_id(to_id)
     if not target:
         return jr({"error": "user not found"}, 404)
-    msg = send_message(user["id"], to_id, text, photo_url, voice_url, reply_to)
+    msg = send_message(user["id"], to_id, text, photo_url, voice_url, video_url, reply_to, is_sticker)
 
-    # Превью для уведомления
-    if voice_url:
-        preview = "🎤 Голосовое сообщение"
+    # Проверяем mute у получателя — если включён, не уведомляем
+    st = _get_state(to_id, user["id"])
+    if st["muted"]:
+        return jr({"message": msg})
+
+    if is_sticker:
+        preview = "⭐ Стикер"
+    elif video_url:
+        preview = "🎬 Кружок"
+    elif voice_url:
+        preview = "🎤 Голосовое"
     elif photo_url and not text:
         preview = "📷 Фото"
     elif text.startswith("ENC:"):
@@ -686,47 +751,30 @@ async def api_search_messages(request):
 
 
 async def api_upload_photo(request):
-    user = await current_user(request)
-    if not user:
-        return jr({"error": "unauthorized"}, 401)
-    reader = await request.multipart()
-    field = await reader.next()
-    if not field or field.name != "photo":
-        return jr({"error": "field 'photo' expected"}, 400)
-    ext = "jpg"
-    if field.filename and "." in field.filename:
-        ext = field.filename.rsplit(".", 1)[-1].lower()[:5]
-    if ext not in ("jpg", "jpeg", "png", "gif", "webp"):
-        ext = "jpg"
-    fname = f"{uuid.uuid4().hex}.{ext}"
-    fpath = os.path.join(UPLOAD_DIR, fname)
-    size = 0
-    with open(fpath, "wb") as f:
-        while True:
-            chunk = await field.read_chunk()
-            if not chunk:
-                break
-            size += len(chunk)
-            if size > 5 * 1024 * 1024:
-                f.close(); os.remove(fpath)
-                return jr({"error": "photo too large"}, 413)
-            f.write(chunk)
-    return jr({"photo_url": f"/uploads/{fname}"})
+    return await _upload(request, "photo", 5, ("jpg", "jpeg", "png", "gif", "webp"), "photo_url", "jpg")
 
 
 async def api_upload_voice(request):
+    return await _upload(request, "voice", 10, ("webm", "ogg", "mp3", "m4a", "wav"), "voice_url", "webm")
+
+
+async def api_upload_video(request):
+    return await _upload(request, "video", 20, ("webm", "mp4", "mov"), "video_url", "webm")
+
+
+async def _upload(request, field_name, max_mb, ok_exts, resp_key, default_ext):
     user = await current_user(request)
     if not user:
         return jr({"error": "unauthorized"}, 401)
     reader = await request.multipart()
     field = await reader.next()
-    if not field or field.name != "voice":
-        return jr({"error": "field 'voice' expected"}, 400)
-    ext = "webm"
+    if not field or field.name != field_name:
+        return jr({"error": f"field '{field_name}' expected"}, 400)
+    ext = default_ext
     if field.filename and "." in field.filename:
         ext = field.filename.rsplit(".", 1)[-1].lower()[:5]
-    if ext not in ("webm", "ogg", "mp3", "m4a", "wav"):
-        ext = "webm"
+    if ext not in ok_exts:
+        ext = default_ext
     fname = f"{uuid.uuid4().hex}.{ext}"
     fpath = os.path.join(UPLOAD_DIR, fname)
     size = 0
@@ -736,11 +784,11 @@ async def api_upload_voice(request):
             if not chunk:
                 break
             size += len(chunk)
-            if size > 10 * 1024 * 1024:
+            if size > max_mb * 1024 * 1024:
                 f.close(); os.remove(fpath)
-                return jr({"error": "voice too large (max 10 MB)"}, 413)
+                return jr({"error": f"too large (max {max_mb} MB)"}, 413)
             f.write(chunk)
-    return jr({"voice_url": f"/uploads/{fname}"})
+    return jr({resp_key: f"/uploads/{fname}"})
 
 
 async def api_users(request):
@@ -824,7 +872,7 @@ async def on_shutdown(app):
 
 
 def create_app():
-    app = web.Application(client_max_size=15 * 1024 * 1024)
+    app = web.Application(client_max_size=25 * 1024 * 1024)
     handler = SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=WEBHOOK_SECRET)
     handler.register(app, path=WEBHOOK_PATH)
     setup_application(app, dp, bot=bot)
@@ -835,6 +883,8 @@ def create_app():
     app.router.add_get("/api/dialogs", api_dialogs)
     app.router.add_post("/api/dialogs/{user_id}/pin", api_pin_dialog)
     app.router.add_post("/api/dialogs/{user_id}/archive", api_archive_dialog)
+    app.router.add_post("/api/dialogs/{user_id}/mute", api_mute_dialog)
+    app.router.add_post("/api/dialogs/{user_id}/label", api_label_dialog)
     app.router.add_get("/api/messages/{user_id}", api_messages)
     app.router.add_post("/api/messages/{user_id}", api_send_message)
     app.router.add_get("/api/messages/{user_id}/new", api_new_messages)
@@ -848,6 +898,7 @@ def create_app():
     app.router.add_get("/api/search-messages", api_search_messages)
     app.router.add_post("/api/upload", api_upload_photo)
     app.router.add_post("/api/upload-voice", api_upload_voice)
+    app.router.add_post("/api/upload-video", api_upload_video)
     app.router.add_get("/api/users", api_users)
     app.router.add_get("/api/search", api_search_users)
     app.router.add_get("/api/users/{user_id}", api_user_detail)
