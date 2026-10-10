@@ -19,15 +19,14 @@ from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_applicati
 from aiohttp import web
 
 # ============ НАСТРОЙКИ ============
-BOT_TOKEN = "8655854186:AAFvMUovXhs09QOusCcQ6grU9QarirOtjVY"
+BOT_TOKEN = "СЮДА_ВСТАВЬ_ТОКЕН"
 WEBAPP_URL = "https://bot-1791632515-5832-sheva12.bothost.tech"
-WEBAPP_MENU_URL = WEBAPP_URL + "?v=7"
+WEBAPP_MENU_URL = WEBAPP_URL + "?v=8"
 WEBHOOK_PATH = "/webhook"
 WEBHOOK_SECRET = "knot-secret-2026"
 PORT = int(os.getenv("PORT", 3000))
 DB_PATH = "knot.db"
 UPLOAD_DIR = "uploads"
-MAX_PHOTO_SIZE = 5 * 1024 * 1024
 
 if not BOT_TOKEN or BOT_TOKEN.startswith("СЮДА"):
     raise RuntimeError("BOT_TOKEN не задан")
@@ -80,7 +79,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             from_user_id INTEGER NOT NULL, to_user_id INTEGER NOT NULL,
-            text TEXT NOT NULL DEFAULT '', photo_url TEXT, reply_to INTEGER,
+            text TEXT NOT NULL DEFAULT '', photo_url TEXT, voice_url TEXT, reply_to INTEGER,
             edited INTEGER DEFAULT 0,
             is_read INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -104,6 +103,7 @@ def init_db():
         """)
         for sql in [
             "ALTER TABLE messages ADD COLUMN photo_url TEXT",
+            "ALTER TABLE messages ADD COLUMN voice_url TEXT",
             "ALTER TABLE messages ADD COLUMN reply_to INTEGER",
             "ALTER TABLE messages ADD COLUMN edited INTEGER DEFAULT 0",
             "ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0",
@@ -184,9 +184,8 @@ def search_users(current_user_id, q, limit=50):
 
 def toggle_pin(user_id, other_id):
     with _conn() as db:
-        cur = db.execute(
-            "SELECT pinned FROM dialog_states WHERE user_id = ? AND other_id = ?",
-            (user_id, other_id))
+        cur = db.execute("SELECT pinned FROM dialog_states WHERE user_id = ? AND other_id = ?",
+                         (user_id, other_id))
         row = cur.fetchone()
         new_val = 0 if (row and row["pinned"]) else 1
         if row:
@@ -201,9 +200,8 @@ def toggle_pin(user_id, other_id):
 
 def toggle_archive(user_id, other_id):
     with _conn() as db:
-        cur = db.execute(
-            "SELECT archived FROM dialog_states WHERE user_id = ? AND other_id = ?",
-            (user_id, other_id))
+        cur = db.execute("SELECT archived FROM dialog_states WHERE user_id = ? AND other_id = ?",
+                         (user_id, other_id))
         row = cur.fetchone()
         new_val = 0 if (row and row["archived"]) else 1
         if row:
@@ -227,7 +225,7 @@ def get_dialogs(user_id, include_archived=False):
             )
             SELECT u.id, u.tg_id, u.username, u.first_name, u.last_name, u.photo_url, u.bio,
                    u.is_verified, u.last_seen,
-                   m.text AS last_text, m.photo_url AS last_photo,
+                   m.text AS last_text, m.photo_url AS last_photo, m.voice_url AS last_voice,
                    m.from_user_id AS last_from, m.created_at AS last_at,
                    (SELECT COUNT(*) FROM messages
                     WHERE from_user_id = u.id AND to_user_id = ? AND is_read = 0) AS unread,
@@ -247,6 +245,7 @@ def get_dialogs(user_id, include_archived=False):
                          "photo_url": r["photo_url"], "bio": r["bio"],
                          "is_verified": bool(r["is_verified"]), "last_seen": r["last_seen"]},
                 "last_text": r["last_text"], "last_photo": r["last_photo"],
+                "last_voice": r["last_voice"],
                 "last_from": r["last_from"], "last_at": r["last_at"],
                 "unread": r["unread"],
                 "pinned": bool(r["pinned"]), "archived": bool(r["archived"]),
@@ -277,7 +276,9 @@ def _attach_reactions(db, user_id, msgs):
 
 def _msg_dict(r, user_id):
     return {"id": r["id"], "from_user_id": r["from_user_id"], "to_user_id": r["to_user_id"],
-            "text": r["text"] or "", "photo_url": r["photo_url"], "reply_to": r["reply_to"],
+            "text": r["text"] or "", "photo_url": r["photo_url"],
+            "voice_url": r["voice_url"] if "voice_url" in r.keys() else None,
+            "reply_to": r["reply_to"],
             "edited": bool(r["edited"]) if "edited" in r.keys() else False,
             "created_at": r["created_at"], "is_mine": r["from_user_id"] == user_id,
             "is_read": bool(r["is_read"]), "reactions": []}
@@ -313,11 +314,11 @@ def get_new_messages(user_id, other_id, after_id):
         return msgs
 
 
-def send_message(from_id, to_id, text, photo_url=None, reply_to=None):
+def send_message(from_id, to_id, text, photo_url=None, voice_url=None, reply_to=None):
     with _conn() as db:
         cur = db.execute(
-            "INSERT INTO messages (from_user_id, to_user_id, text, photo_url, reply_to) VALUES (?,?,?,?,?)",
-            (from_id, to_id, text or "", photo_url, reply_to))
+            "INSERT INTO messages (from_user_id, to_user_id, text, photo_url, voice_url, reply_to) VALUES (?,?,?,?,?,?)",
+            (from_id, to_id, text or "", photo_url, voice_url, reply_to))
         db.commit()
         cur = db.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,))
         return _msg_dict(cur.fetchone(), from_id)
@@ -546,17 +547,28 @@ async def api_send_message(request):
     data = await request.json()
     text = (data.get("text") or "").strip()
     photo_url = data.get("photo_url")
+    voice_url = data.get("voice_url")
     reply_to = data.get("reply_to")
-    if not text and not photo_url:
+    if not text and not photo_url and not voice_url:
         return jr({"error": "empty message"}, 400)
-    if len(text) > 2000:
+    if len(text) > 4000:
         return jr({"error": "text too long"}, 400)
     target = get_user_by_id(to_id)
     if not target:
         return jr({"error": "user not found"}, 404)
-    msg = send_message(user["id"], to_id, text, photo_url, reply_to)
+    msg = send_message(user["id"], to_id, text, photo_url, voice_url, reply_to)
+
+    # Превью для уведомления
+    if voice_url:
+        preview = "🎤 Голосовое сообщение"
+    elif photo_url and not text:
+        preview = "📷 Фото"
+    elif text.startswith("ENC:"):
+        preview = "🔒 Зашифрованное сообщение"
+    else:
+        preview = text[:100] + ("…" if len(text) > 100 else "")
+
     name = user["first_name"] or "Кто-то"
-    preview = "📷 Фото" if photo_url and not text else (text[:100] + ("…" if len(text) > 100 else ""))
     await notify(target["tg_id"], f"💬 <b>{name}</b>:\n\n{preview}", chat_with=user["id"])
     return jr({"message": msg})
 
@@ -619,8 +631,8 @@ async def api_edit_message(request):
         return jr({"error": "bad message id"}, 400)
     data = await request.json()
     text = (data.get("text") or "").strip()
-    if not text or len(text) > 2000:
-        return jr({"error": "text must be 1..2000 chars"}, 400)
+    if not text or len(text) > 4000:
+        return jr({"error": "text must be 1..4000 chars"}, 400)
     result = edit_message(user["id"], msg_id, text)
     if not result:
         return jr({"error": "not found or not yours"}, 403)
@@ -695,12 +707,40 @@ async def api_upload_photo(request):
             if not chunk:
                 break
             size += len(chunk)
-            if size > MAX_PHOTO_SIZE:
-                f.close()
-                os.remove(fpath)
-                return jr({"error": "photo too large (max 5 MB)"}, 413)
+            if size > 5 * 1024 * 1024:
+                f.close(); os.remove(fpath)
+                return jr({"error": "photo too large"}, 413)
             f.write(chunk)
     return jr({"photo_url": f"/uploads/{fname}"})
+
+
+async def api_upload_voice(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    reader = await request.multipart()
+    field = await reader.next()
+    if not field or field.name != "voice":
+        return jr({"error": "field 'voice' expected"}, 400)
+    ext = "webm"
+    if field.filename and "." in field.filename:
+        ext = field.filename.rsplit(".", 1)[-1].lower()[:5]
+    if ext not in ("webm", "ogg", "mp3", "m4a", "wav"):
+        ext = "webm"
+    fname = f"{uuid.uuid4().hex}.{ext}"
+    fpath = os.path.join(UPLOAD_DIR, fname)
+    size = 0
+    with open(fpath, "wb") as f:
+        while True:
+            chunk = await field.read_chunk()
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > 10 * 1024 * 1024:
+                f.close(); os.remove(fpath)
+                return jr({"error": "voice too large (max 10 MB)"}, 413)
+            f.write(chunk)
+    return jr({"voice_url": f"/uploads/{fname}"})
 
 
 async def api_users(request):
@@ -744,18 +784,18 @@ async def cmd_start(msg: Message):
     name = msg.from_user.first_name or "друг"
     await msg.answer(
         f"Привет, <b>{name}</b>! 👋\n\n<b>💬 Knot</b> — мессенджер в Telegram.\n"
-        f"Найди людей, начни переписку.\n\nЖми кнопку 👇",
+        f"🔒 Все сообщения шифруются.\n\nЖми кнопку 👇",
         reply_markup=open_app_kb())
 
 
 @dp.message(Command("help"))
 async def cmd_help(msg: Message):
-    await msg.answer("<b>Команды:</b>\n• /start — открыть Knot\n• /help — справка\n• /about — о проекте")
+    await msg.answer("<b>Команды:</b>\n• /start — открыть Knot\n• /help — справка")
 
 
 @dp.message(Command("about"))
 async def cmd_about(msg: Message):
-    await msg.answer("💬 <b>Knot</b>\n<i>Tie your world together</i>\n\nМессенджер прямо в Telegram.")
+    await msg.answer("💬 <b>Knot</b>\n<i>Tie your world together</i>\n\n🔒 Сквозное шифрование текста.")
 
 
 NO_CACHE_HEADERS = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
@@ -784,7 +824,7 @@ async def on_shutdown(app):
 
 
 def create_app():
-    app = web.Application(client_max_size=10 * 1024 * 1024)
+    app = web.Application(client_max_size=15 * 1024 * 1024)
     handler = SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=WEBHOOK_SECRET)
     handler.register(app, path=WEBHOOK_PATH)
     setup_application(app, dp, bot=bot)
@@ -807,6 +847,7 @@ def create_app():
     app.router.add_get("/api/typing/{user_id}", api_is_typing)
     app.router.add_get("/api/search-messages", api_search_messages)
     app.router.add_post("/api/upload", api_upload_photo)
+    app.router.add_post("/api/upload-voice", api_upload_voice)
     app.router.add_get("/api/users", api_users)
     app.router.add_get("/api/search", api_search_users)
     app.router.add_get("/api/users/{user_id}", api_user_detail)
