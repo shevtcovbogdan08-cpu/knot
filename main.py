@@ -18,10 +18,10 @@ from aiogram.types import (
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from aiohttp import web
 
-# ============ НАСТРОЙКИ (захардкожено) ============
-BOT_TOKEN = "8655854186:AAFvMUovXhs09QOusCcQ6grU9QarirOtjVY"
+# ============ НАСТРОЙКИ ============
+BOT_TOKEN = "СЮДА_ВСТАВЬ_ТОКЕН"
 WEBAPP_URL = "https://bot-1791632515-5832-sheva12.bothost.tech"
-WEBAPP_MENU_URL = WEBAPP_URL + "?v=3"
+WEBAPP_MENU_URL = WEBAPP_URL + "?v=5"
 WEBHOOK_PATH = "/webhook"
 WEBHOOK_SECRET = "knot-secret-2026"
 PORT = int(os.getenv("PORT", 3000))
@@ -30,7 +30,7 @@ UPLOAD_DIR = "uploads"
 MAX_PHOTO_SIZE = 5 * 1024 * 1024
 
 if not BOT_TOKEN or BOT_TOKEN.startswith("СЮДА"):
-    raise RuntimeError("BOT_TOKEN не задан — вставь свой токен от @BotFather")
+    raise RuntimeError("BOT_TOKEN не задан")
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
@@ -80,42 +80,39 @@ def init_db():
             last_name TEXT,
             photo_url TEXT,
             bio TEXT DEFAULT '',
+            is_verified INTEGER DEFAULT 0,
+            last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
-        CREATE TABLE IF NOT EXISTS posts (
+        CREATE TABLE IF NOT EXISTS messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            text TEXT NOT NULL,
+            from_user_id INTEGER NOT NULL,
+            to_user_id INTEGER NOT NULL,
+            text TEXT NOT NULL DEFAULT '',
             photo_url TEXT,
+            reply_to INTEGER,
+            is_read INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
-        CREATE TABLE IF NOT EXISTS likes (
+        CREATE INDEX IF NOT EXISTS idx_msg_from_to ON messages(from_user_id, to_user_id);
+        CREATE INDEX IF NOT EXISTS idx_msg_to ON messages(to_user_id, is_read);
+        CREATE TABLE IF NOT EXISTS reactions (
+            message_id INTEGER NOT NULL,
             user_id INTEGER NOT NULL,
-            post_id INTEGER NOT NULL,
-            PRIMARY KEY (user_id, post_id)
-        );
-        CREATE TABLE IF NOT EXISTS comments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            post_id INTEGER NOT NULL,
-            text TEXT NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE IF NOT EXISTS follows (
-            follower_id INTEGER NOT NULL,
-            following_id INTEGER NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (follower_id, following_id)
+            emoji TEXT NOT NULL,
+            PRIMARY KEY (message_id, user_id)
         );
         """)
-        try:
-            db.execute("ALTER TABLE posts ADD COLUMN photo_url TEXT")
-        except sqlite3.OperationalError:
-            pass
-        try:
-            db.execute("ALTER TABLE users ADD COLUMN bio TEXT DEFAULT ''")
-        except sqlite3.OperationalError:
-            pass
+        for sql in [
+            "ALTER TABLE messages ADD COLUMN photo_url TEXT",
+            "ALTER TABLE messages ADD COLUMN reply_to INTEGER",
+            "ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0",
+            "ALTER TABLE users ADD COLUMN last_seen TIMESTAMP",
+        ]:
+            try:
+                db.execute(sql)
+            except sqlite3.OperationalError:
+                pass
 
 
 def get_or_create_user(tg_id, username, first_name, last_name, photo_url):
@@ -123,6 +120,8 @@ def get_or_create_user(tg_id, username, first_name, last_name, photo_url):
         cur = db.execute("SELECT * FROM users WHERE tg_id = ?", (tg_id,))
         row = cur.fetchone()
         if row:
+            db.execute("UPDATE users SET last_seen = CURRENT_TIMESTAMP WHERE id = ?", (row["id"],))
+            db.commit()
             return dict(row)
         cur = db.execute(
             "INSERT INTO users (tg_id, username, first_name, last_name, photo_url) VALUES (?,?,?,?,?)",
@@ -139,208 +138,36 @@ def update_bio(user_id, bio):
         db.commit()
 
 
-def create_post(user_id, text, photo_url=None):
-    with _conn() as db:
-        cur = db.execute(
-            "INSERT INTO posts (user_id, text, photo_url) VALUES (?,?,?)",
-            (user_id, text, photo_url),
-        )
-        db.commit()
-        cur = db.execute("SELECT * FROM posts WHERE id = ?", (cur.lastrowid,))
-        return dict(cur.fetchone())
-
-
-def delete_post(user_id, post_id):
-    with _conn() as db:
-        cur = db.execute("SELECT user_id FROM posts WHERE id = ?", (post_id,))
-        row = cur.fetchone()
-        if not row or row["user_id"] != user_id:
-            return False
-        db.execute("DELETE FROM posts WHERE id = ?", (post_id,))
-        db.execute("DELETE FROM comments WHERE post_id = ?", (post_id,))
-        db.execute("DELETE FROM likes WHERE post_id = ?", (post_id,))
-        db.commit()
-        return True
-
-
-POST_SELECT = """
-    SELECT p.id, p.text, p.photo_url, p.created_at,
-           u.id as user_id, u.tg_id, u.username, u.first_name, u.last_name,
-           u.photo_url as photo_url_user,
-           (SELECT COUNT(*) FROM likes WHERE post_id = p.id) AS likes_count,
-           (SELECT COUNT(*) FROM comments WHERE post_id = p.id) AS comments_count,
-           EXISTS(SELECT 1 FROM likes WHERE post_id = p.id AND user_id = ?) AS liked_by_me
-    FROM posts p JOIN users u ON u.id = p.user_id
-"""
-
-
-def _post_dict(r, current_user_id):
-    return {
-        "id": r["id"],
-        "text": r["text"],
-        "photo_url": r["photo_url"],
-        "created_at": r["created_at"],
-        "user_id": r["user_id"],
-        "tg_id": r["tg_id"],
-        "username": r["username"],
-        "first_name": r["first_name"],
-        "last_name": r["last_name"],
-        "photo_url_user": r["photo_url_user"],
-        "likes_count": r["likes_count"],
-        "comments_count": r["comments_count"],
-        "liked_by_me": bool(r["liked_by_me"]),
-        "is_mine": r["user_id"] == current_user_id,
-    }
-
-
-def get_feed(current_user_id, only_following=False, limit=50, offset=0):
-    with _conn() as db:
-        if only_following:
-            sql = POST_SELECT + """
-                WHERE p.user_id = ?
-                   OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
-                ORDER BY p.created_at DESC LIMIT ? OFFSET ?
-            """
-            cur = db.execute(sql, (current_user_id, current_user_id, current_user_id, limit, offset))
-        else:
-            sql = POST_SELECT + " ORDER BY p.created_at DESC LIMIT ? OFFSET ?"
-            cur = db.execute(sql, (current_user_id, limit, offset))
-        return [_post_dict(r, current_user_id) for r in cur.fetchall()]
-
-
-def get_user_posts(user_id, current_user_id):
-    with _conn() as db:
-        sql = POST_SELECT + " WHERE p.user_id = ? ORDER BY p.created_at DESC"
-        cur = db.execute(sql, (current_user_id, user_id))
-        return [_post_dict(r, current_user_id) for r in cur.fetchall()]
-
-
-def get_post(post_id, current_user_id):
-    with _conn() as db:
-        sql = POST_SELECT + " WHERE p.id = ?"
-        cur = db.execute(sql, (current_user_id, post_id))
-        row = cur.fetchone()
-        return _post_dict(row, current_user_id) if row else None
-
-
-def get_post_author_tg_id(post_id):
-    with _conn() as db:
-        cur = db.execute("""
-            SELECT u.tg_id FROM posts p
-            JOIN users u ON u.id = p.user_id
-            WHERE p.id = ?
-        """, (post_id,))
-        row = cur.fetchone()
-        return row["tg_id"] if row else None
-
-
-def toggle_like(user_id, post_id):
-    with _conn() as db:
-        cur = db.execute("SELECT 1 FROM likes WHERE user_id = ? AND post_id = ?", (user_id, post_id))
-        exists = cur.fetchone()
-        if exists:
-            db.execute("DELETE FROM likes WHERE user_id = ? AND post_id = ?", (user_id, post_id))
-            liked = False
-        else:
-            db.execute("INSERT INTO likes (user_id, post_id) VALUES (?,?)", (user_id, post_id))
-            liked = True
-        db.commit()
-        cur = db.execute("SELECT COUNT(*) FROM likes WHERE post_id = ?", (post_id,))
-        count = cur.fetchone()[0]
-        return {"liked": liked, "count": count}
-
-
-def add_comment(user_id, post_id, text):
-    with _conn() as db:
-        cur = db.execute(
-            "INSERT INTO comments (user_id, post_id, text) VALUES (?,?,?)",
-            (user_id, post_id, text),
-        )
-        db.commit()
-        return cur.lastrowid
-
-
-def get_comments(post_id, current_user_id):
-    with _conn() as db:
-        cur = db.execute("""
-            SELECT c.id, c.text, c.created_at, c.user_id,
-                   u.tg_id, u.username, u.first_name, u.last_name, u.photo_url
-            FROM comments c JOIN users u ON u.id = c.user_id
-            WHERE c.post_id = ?
-            ORDER BY c.created_at ASC
-        """, (post_id,))
-        return [{
-            "id": r["id"], "text": r["text"], "created_at": r["created_at"],
-            "user_id": r["user_id"], "tg_id": r["tg_id"], "username": r["username"],
-            "first_name": r["first_name"], "last_name": r["last_name"],
-            "photo_url": r["photo_url"],
-            "is_mine": r["user_id"] == current_user_id,
-        } for r in cur.fetchall()]
-
-
-def delete_comment(user_id, comment_id):
-    with _conn() as db:
-        cur = db.execute("SELECT user_id FROM comments WHERE id = ?", (comment_id,))
-        row = cur.fetchone()
-        if not row or row["user_id"] != user_id:
-            return False
-        db.execute("DELETE FROM comments WHERE id = ?", (comment_id,))
-        db.commit()
-        return True
-
-
-def toggle_follow(follower_id, following_id):
-    if follower_id == following_id:
-        return None
-    with _conn() as db:
-        cur = db.execute(
-            "SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?",
-            (follower_id, following_id),
-        )
-        exists = cur.fetchone()
-        if exists:
-            db.execute("DELETE FROM follows WHERE follower_id = ? AND following_id = ?",
-                       (follower_id, following_id))
-            following = False
-        else:
-            db.execute("INSERT INTO follows (follower_id, following_id) VALUES (?,?)",
-                       (follower_id, following_id))
-            following = True
-        db.commit()
-        cur = db.execute("SELECT COUNT(*) FROM follows WHERE following_id = ?", (following_id,))
-        followers_count = cur.fetchone()[0]
-        return {"following": following, "followers_count": followers_count}
-
-
-def get_user_tg_id(user_id):
-    with _conn() as db:
-        cur = db.execute("SELECT tg_id FROM users WHERE id = ?", (user_id,))
-        row = cur.fetchone()
-        return row["tg_id"] if row else None
-
-
 def _user_dict(r):
-    return {
+    d = {
         "id": r["id"], "tg_id": r["tg_id"], "username": r["username"],
         "first_name": r["first_name"], "last_name": r["last_name"],
         "photo_url": r["photo_url"], "bio": r["bio"],
-        "followers_count": r["followers_count"], "posts_count": r["posts_count"],
-        "followed_by_me": bool(r["followed_by_me"]),
     }
+    try:
+        d["is_verified"] = bool(r["is_verified"])
+    except (KeyError, IndexError):
+        d["is_verified"] = False
+    try:
+        d["last_seen"] = r["last_seen"]
+    except (KeyError, IndexError):
+        d["last_seen"] = None
+    return d
+
+
+def get_user_by_id(user_id):
+    with _conn() as db:
+        cur = db.execute("SELECT * FROM users WHERE id = ?", (user_id,))
+        r = cur.fetchone()
+        return dict(r) if r else None
 
 
 def get_users_list(current_user_id, limit=100):
     with _conn() as db:
         cur = db.execute("""
-            SELECT u.id, u.tg_id, u.username, u.first_name, u.last_name, u.photo_url, u.bio,
-                   (SELECT COUNT(*) FROM follows WHERE following_id = u.id) AS followers_count,
-                   (SELECT COUNT(*) FROM posts WHERE user_id = u.id) AS posts_count,
-                   EXISTS(SELECT 1 FROM follows WHERE follower_id = ? AND following_id = u.id) AS followed_by_me
-            FROM users u
-            WHERE u.id != ?
-            ORDER BY followers_count DESC, u.created_at DESC
-            LIMIT ?
-        """, (current_user_id, current_user_id, limit))
+            SELECT * FROM users WHERE id != ?
+            ORDER BY last_seen DESC LIMIT ?
+        """, (current_user_id, limit))
         return [_user_dict(r) for r in cur.fetchall()]
 
 
@@ -348,47 +175,258 @@ def search_users(current_user_id, q, limit=50):
     like = f"%{q}%"
     with _conn() as db:
         cur = db.execute("""
-            SELECT u.id, u.tg_id, u.username, u.first_name, u.last_name, u.photo_url, u.bio,
-                   (SELECT COUNT(*) FROM follows WHERE following_id = u.id) AS followers_count,
-                   (SELECT COUNT(*) FROM posts WHERE user_id = u.id) AS posts_count,
-                   EXISTS(SELECT 1 FROM follows WHERE follower_id = ? AND following_id = u.id) AS followed_by_me
-            FROM users u
-            WHERE u.id != ?
-              AND (u.first_name LIKE ? OR u.last_name LIKE ? OR u.username LIKE ?)
-            ORDER BY followers_count DESC
-            LIMIT ?
-        """, (current_user_id, current_user_id, like, like, like, limit))
+            SELECT * FROM users
+            WHERE id != ?
+              AND (first_name LIKE ? OR last_name LIKE ? OR username LIKE ?)
+            ORDER BY last_seen DESC LIMIT ?
+        """, (current_user_id, like, like, like, limit))
         return [_user_dict(r) for r in cur.fetchall()]
 
 
-def get_user_by_id(user_id, current_user_id):
+# ============ DIALOGS / MESSAGES ============
+def get_dialogs(user_id):
     with _conn() as db:
         cur = db.execute("""
-            SELECT u.id, u.tg_id, u.username, u.first_name, u.last_name, u.photo_url, u.bio,
-                   (SELECT COUNT(*) FROM follows WHERE following_id = u.id) AS followers_count,
-                   (SELECT COUNT(*) FROM follows WHERE follower_id = u.id) AS following_count,
-                   (SELECT COUNT(*) FROM posts WHERE user_id = u.id) AS posts_count,
-                   EXISTS(SELECT 1 FROM follows WHERE follower_id = ? AND following_id = u.id) AS followed_by_me
-            FROM users u WHERE u.id = ?
-        """, (current_user_id, user_id))
-        r = cur.fetchone()
-        if not r:
-            return None
+            WITH partners AS (
+                SELECT
+                    CASE WHEN from_user_id = ? THEN to_user_id ELSE from_user_id END AS other_id,
+                    MAX(id) AS last_msg_id
+                FROM messages
+                WHERE from_user_id = ? OR to_user_id = ?
+                GROUP BY other_id
+            )
+            SELECT
+                u.id, u.tg_id, u.username, u.first_name, u.last_name, u.photo_url, u.bio,
+                u.is_verified, u.last_seen,
+                m.text AS last_text,
+                m.photo_url AS last_photo,
+                m.from_user_id AS last_from,
+                m.created_at AS last_at,
+                (SELECT COUNT(*) FROM messages
+                 WHERE from_user_id = u.id AND to_user_id = ? AND is_read = 0) AS unread
+            FROM partners p
+            JOIN users u ON u.id = p.other_id
+            JOIN messages m ON m.id = p.last_msg_id
+            ORDER BY m.id DESC
+        """, (user_id, user_id, user_id, user_id))
+        return [{
+            "user": {
+                "id": r["id"], "tg_id": r["tg_id"], "username": r["username"],
+                "first_name": r["first_name"], "last_name": r["last_name"],
+                "photo_url": r["photo_url"], "bio": r["bio"],
+                "is_verified": bool(r["is_verified"]), "last_seen": r["last_seen"],
+            },
+            "last_text": r["last_text"],
+            "last_photo": r["last_photo"],
+            "last_from": r["last_from"],
+            "last_at": r["last_at"],
+            "unread": r["unread"],
+        } for r in cur.fetchall()]
+
+
+def _attach_reactions(db, user_id, msgs):
+    """Дополняет каждое сообщение реакциями. Один запрос на все."""
+    if not msgs:
+        return
+    ids = [m["id"] for m in msgs if isinstance(m["id"], int)]
+    if not ids:
+        return
+    placeholders = ",".join("?" * len(ids))
+    cur = db.execute(f"""
+        SELECT message_id, emoji, COUNT(*) AS cnt,
+               SUM(CASE WHEN user_id = ? THEN 1 ELSE 0 END) AS mine
+        FROM reactions WHERE message_id IN ({placeholders})
+        GROUP BY message_id, emoji
+    """, [user_id] + ids)
+    by_msg = {}
+    for r in cur.fetchall():
+        by_msg.setdefault(r["message_id"], []).append({
+            "emoji": r["emoji"], "count": r["cnt"], "mine": bool(r["mine"]),
+        })
+    for m in msgs:
+        m["reactions"] = by_msg.get(m["id"], [])
+
+
+def _msg_dict(r, user_id):
+    return {
+        "id": r["id"],
+        "from_user_id": r["from_user_id"],
+        "to_user_id": r["to_user_id"],
+        "text": r["text"] or "",
+        "photo_url": r["photo_url"],
+        "reply_to": r["reply_to"],
+        "created_at": r["created_at"],
+        "is_mine": r["from_user_id"] == user_id,
+        "is_read": bool(r["is_read"]),
+        "reactions": [],
+    }
+
+
+def get_messages(user_id, other_id, limit=200):
+    with _conn() as db:
+        cur = db.execute("""
+            SELECT * FROM messages
+            WHERE (from_user_id = ? AND to_user_id = ?)
+               OR (from_user_id = ? AND to_user_id = ?)
+            ORDER BY id ASC LIMIT ?
+        """, (user_id, other_id, other_id, user_id, limit))
+        msgs = [_msg_dict(r, user_id) for r in cur.fetchall()]
+        _attach_reactions(db, user_id, msgs)
+        db.execute("""UPDATE messages SET is_read = 1
+                      WHERE from_user_id = ? AND to_user_id = ? AND is_read = 0""",
+                   (other_id, user_id))
+        db.commit()
+        return msgs
+
+
+def get_new_messages(user_id, other_id, after_id):
+    with _conn() as db:
+        cur = db.execute("""
+            SELECT * FROM messages
+            WHERE id > ?
+              AND ((from_user_id = ? AND to_user_id = ?)
+                OR (from_user_id = ? AND to_user_id = ?))
+            ORDER BY id ASC
+        """, (after_id, user_id, other_id, other_id, user_id))
+        msgs = [_msg_dict(r, user_id) for r in cur.fetchall()]
+        _attach_reactions(db, user_id, msgs)
+        db.execute("""UPDATE messages SET is_read = 1
+                      WHERE from_user_id = ? AND to_user_id = ? AND is_read = 0""",
+                   (other_id, user_id))
+        db.commit()
+        return msgs
+
+
+def send_message(from_id, to_id, text, photo_url=None, reply_to=None):
+    with _conn() as db:
+        cur = db.execute(
+            "INSERT INTO messages (from_user_id, to_user_id, text, photo_url, reply_to) VALUES (?,?,?,?,?)",
+            (from_id, to_id, text or "", photo_url, reply_to),
+        )
+        db.commit()
+        cur = db.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,))
+        return _msg_dict(cur.fetchone(), from_id)
+
+
+def toggle_reaction(user_id, message_id, emoji):
+    with _conn() as db:
+        # Одна реакция на юзера — сначала удаляем его предыдущую
+        db.execute("DELETE FROM reactions WHERE message_id = ? AND user_id = ?",
+                   (message_id, user_id))
+        # Если он не ставил именно эту — ставим
+        cur = db.execute("SELECT 1 FROM reactions WHERE message_id = ? AND user_id = ? AND emoji = ?",
+                         (message_id, user_id, emoji))
+        # (После DELETE этой строки тут не будет, логика "toggle" чуть ниже)
+        # Проверяем старое значение до удаления — реализуем иначе:
+        pass
+    # Перепишем правильно:
+    with _conn() as db:
+        cur = db.execute("SELECT emoji FROM reactions WHERE message_id = ? AND user_id = ?",
+                         (message_id, user_id))
+        row = cur.fetchone()
+        if row and row["emoji"] == emoji:
+            # Уже стояла эта — убираем
+            db.execute("DELETE FROM reactions WHERE message_id = ? AND user_id = ?",
+                       (message_id, user_id))
+        else:
+            # Ставим новую (удаляем старую, если была)
+            db.execute("DELETE FROM reactions WHERE message_id = ? AND user_id = ?",
+                       (message_id, user_id))
+            db.execute("INSERT INTO reactions (message_id, user_id, emoji) VALUES (?,?,?)",
+                       (message_id, user_id, emoji))
+        db.commit()
+        cur = db.execute("""
+            SELECT emoji, COUNT(*) AS cnt,
+                   SUM(CASE WHEN user_id = ? THEN 1 ELSE 0 END) AS mine
+            FROM reactions WHERE message_id = ?
+            GROUP BY emoji
+        """, (user_id, message_id))
         return {
-            "id": r["id"], "tg_id": r["tg_id"], "username": r["username"],
-            "first_name": r["first_name"], "last_name": r["last_name"],
-            "photo_url": r["photo_url"], "bio": r["bio"],
-            "followers_count": r["followers_count"], "following_count": r["following_count"],
-            "posts_count": r["posts_count"], "followed_by_me": bool(r["followed_by_me"]),
+            "reactions": [{"emoji": r["emoji"], "count": r["cnt"], "mine": bool(r["mine"])}
+                          for r in cur.fetchall()]
         }
 
 
+def search_messages(user_id, query, limit=50):
+    like = f"%{query}%"
+    with _conn() as db:
+        cur = db.execute("""
+            SELECT m.*,
+                   CASE WHEN m.from_user_id = ? THEN m.to_user_id ELSE m.from_user_id END AS other_id
+            FROM messages m
+            WHERE (m.from_user_id = ? OR m.to_user_id = ?)
+              AND m.text LIKE ?
+            ORDER BY m.id DESC LIMIT ?
+        """, (user_id, user_id, user_id, like, limit))
+        rows = cur.fetchall()
+        results = []
+        for r in rows:
+            other = get_user_by_id(r["other_id"])
+            results.append({
+                "id": r["id"],
+                "text": r["text"],
+                "created_at": r["created_at"],
+                "from_user_id": r["from_user_id"],
+                "to_user_id": r["to_user_id"],
+                "other_id": r["other_id"],
+                "other_name": ((other["first_name"] + " " + (other["last_name"] or "")).strip()
+                               if other else "?"),
+                "other_photo": other["photo_url"] if other else None,
+                "is_mine": r["from_user_id"] == user_id,
+            })
+        return results
+
+
+def delete_message(user_id, message_id):
+    with _conn() as db:
+        cur = db.execute("SELECT from_user_id FROM messages WHERE id = ?", (message_id,))
+        row = cur.fetchone()
+        if not row or row["from_user_id"] != user_id:
+            return False
+        db.execute("DELETE FROM messages WHERE id = ?", (message_id,))
+        db.execute("DELETE FROM reactions WHERE message_id = ?", (message_id,))
+        db.commit()
+        return True
+
+
+def get_message_statuses(user_id, other_id):
+    with _conn() as db:
+        cur = db.execute("""
+            SELECT id, is_read FROM messages
+            WHERE from_user_id = ? AND to_user_id = ?
+        """, (user_id, other_id))
+        return {str(r["id"]): bool(r["is_read"]) for r in cur.fetchall()}
+
+
+def mark_read(user_id, other_id):
+    with _conn() as db:
+        db.execute("""UPDATE messages SET is_read = 1
+                      WHERE from_user_id = ? AND to_user_id = ? AND is_read = 0""",
+                   (other_id, user_id))
+        db.commit()
+
+
+def get_total_unread(user_id):
+    with _conn() as db:
+        cur = db.execute("SELECT COUNT(*) FROM messages WHERE to_user_id = ? AND is_read = 0",
+                         (user_id,))
+        return cur.fetchone()[0]
+
+
 # ============ УВЕДОМЛЕНИЯ ============
-async def notify(tg_id, text):
+async def notify(tg_id, text, chat_with=None):
     if not tg_id:
         return
+    kb = None
+    if chat_with:
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(
+                text="💬 Открыть чат",
+                web_app=WebAppInfo(url=f"{WEBAPP_MENU_URL}&chat={chat_with}")
+            )
+        ]])
     try:
-        await bot.send_message(tg_id, text, disable_web_page_preview=True)
+        await bot.send_message(tg_id, text, disable_web_page_preview=True, reply_markup=kb)
     except Exception as e:
         logging.warning(f"notify failed to {tg_id}: {e}")
 
@@ -419,6 +457,7 @@ async def api_me(request):
     user = await current_user(request)
     if not user:
         return jr({"error": "unauthorized"}, 401)
+    user["unread"] = get_total_unread(user["id"])
     return jr({"user": user})
 
 
@@ -427,31 +466,128 @@ async def api_update_bio(request):
     if not user:
         return jr({"error": "unauthorized"}, 401)
     data = await request.json()
-    bio = (data.get("bio") or "").strip()
-    update_bio(user["id"], bio)
+    update_bio(user["id"], (data.get("bio") or "").strip())
     return jr({"ok": True})
 
 
-async def api_feed(request):
+async def api_dialogs(request):
     user = await current_user(request)
     if not user:
         return jr({"error": "unauthorized"}, 401)
-    only_following = request.query.get("only_following") == "1"
-    return jr({"posts": get_feed(user["id"], only_following=only_following)})
+    return jr({"dialogs": get_dialogs(user["id"])})
 
 
-async def api_create_post(request):
+async def api_messages(request):
     user = await current_user(request)
     if not user:
         return jr({"error": "unauthorized"}, 401)
+    try:
+        other_id = int(request.match_info["user_id"])
+    except (KeyError, ValueError):
+        return jr({"error": "bad user id"}, 400)
+    other = get_user_by_id(other_id)
+    if not other:
+        return jr({"error": "user not found"}, 404)
+    return jr({"user": _user_dict(other), "messages": get_messages(user["id"], other_id)})
+
+
+async def api_send_message(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    try:
+        to_id = int(request.match_info["user_id"])
+    except (KeyError, ValueError):
+        return jr({"error": "bad user id"}, 400)
+    if to_id == user["id"]:
+        return jr({"error": "cannot message yourself"}, 400)
     data = await request.json()
     text = (data.get("text") or "").strip()
     photo_url = data.get("photo_url")
+    reply_to = data.get("reply_to")
     if not text and not photo_url:
-        return jr({"error": "empty post"}, 400)
-    if len(text) > 1000:
+        return jr({"error": "empty message"}, 400)
+    if len(text) > 2000:
         return jr({"error": "text too long"}, 400)
-    return jr({"post": create_post(user["id"], text, photo_url)})
+    target = get_user_by_id(to_id)
+    if not target:
+        return jr({"error": "user not found"}, 404)
+    msg = send_message(user["id"], to_id, text, photo_url, reply_to)
+    name = user["first_name"] or "Кто-то"
+    preview = "📷 Фото" if photo_url and not text else (text[:100] + ("…" if len(text) > 100 else ""))
+    await notify(target["tg_id"], f"💬 <b>{name}</b>:\n\n{preview}", chat_with=user["id"])
+    return jr({"message": msg})
+
+
+async def api_new_messages(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    try:
+        other_id = int(request.match_info["user_id"])
+        after_id = int(request.query.get("after", "0"))
+    except (KeyError, ValueError):
+        return jr({"error": "bad params"}, 400)
+    return jr({"messages": get_new_messages(user["id"], other_id, after_id)})
+
+
+async def api_message_statuses(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    try:
+        other_id = int(request.match_info["user_id"])
+    except (KeyError, ValueError):
+        return jr({"error": "bad user id"}, 400)
+    return jr({"statuses": get_message_statuses(user["id"], other_id)})
+
+
+async def api_mark_read(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    try:
+        other_id = int(request.match_info["user_id"])
+    except (KeyError, ValueError):
+        return jr({"error": "bad user id"}, 400)
+    mark_read(user["id"], other_id)
+    return jr({"ok": True})
+
+
+async def api_delete_message(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    try:
+        msg_id = int(request.match_info["message_id"])
+    except (KeyError, ValueError):
+        return jr({"error": "bad message id"}, 400)
+    if delete_message(user["id"], msg_id):
+        return jr({"ok": True})
+    return jr({"error": "not found or not yours"}, 403)
+
+
+async def api_react(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    try:
+        msg_id = int(request.match_info["message_id"])
+    except (KeyError, ValueError):
+        return jr({"error": "bad message id"}, 400)
+    data = await request.json()
+    emoji = (data.get("emoji") or "❤️").strip()[:4]
+    return jr(toggle_reaction(user["id"], msg_id, emoji))
+
+
+async def api_search_messages(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    q = (request.query.get("q") or "").strip()
+    if len(q) < 2:
+        return jr({"results": []})
+    return jr({"results": search_messages(user["id"], q)})
 
 
 async def api_upload_photo(request):
@@ -484,90 +620,6 @@ async def api_upload_photo(request):
     return jr({"photo_url": f"/uploads/{fname}"})
 
 
-async def api_delete_post(request):
-    user = await current_user(request)
-    if not user:
-        return jr({"error": "unauthorized"}, 401)
-    try:
-        post_id = int(request.match_info["post_id"])
-    except (KeyError, ValueError):
-        return jr({"error": "bad post id"}, 400)
-    if delete_post(user["id"], post_id):
-        return jr({"ok": True})
-    return jr({"error": "not found or not yours"}, 403)
-
-
-async def api_like(request):
-    user = await current_user(request)
-    if not user:
-        return jr({"error": "unauthorized"}, 401)
-    try:
-        post_id = int(request.match_info["post_id"])
-    except (KeyError, ValueError):
-        return jr({"error": "bad post id"}, 400)
-    result = toggle_like(user["id"], post_id)
-    if result["liked"]:
-        author_tg = get_post_author_tg_id(post_id)
-        if author_tg and author_tg != user["tg_id"]:
-            name = user["first_name"] or "Кто-то"
-            await notify(author_tg, f"❤️ <b>{name}</b> лайкнул твой пост.")
-    return jr(result)
-
-
-async def api_my_posts(request):
-    user = await current_user(request)
-    if not user:
-        return jr({"error": "unauthorized"}, 401)
-    return jr({"posts": get_user_posts(user["id"], user["id"])})
-
-
-async def api_post_detail(request):
-    user = await current_user(request)
-    if not user:
-        return jr({"error": "unauthorized"}, 401)
-    try:
-        post_id = int(request.match_info["post_id"])
-    except (KeyError, ValueError):
-        return jr({"error": "bad post id"}, 400)
-    post = get_post(post_id, user["id"])
-    if not post:
-        return jr({"error": "not found"}, 404)
-    return jr({"post": post, "comments": get_comments(post_id, user["id"])})
-
-
-async def api_add_comment(request):
-    user = await current_user(request)
-    if not user:
-        return jr({"error": "unauthorized"}, 401)
-    try:
-        post_id = int(request.match_info["post_id"])
-    except (KeyError, ValueError):
-        return jr({"error": "bad post id"}, 400)
-    data = await request.json()
-    text = (data.get("text") or "").strip()
-    if not text or len(text) > 500:
-        return jr({"error": "text must be 1..500 chars"}, 400)
-    add_comment(user["id"], post_id, text)
-    author_tg = get_post_author_tg_id(post_id)
-    if author_tg and author_tg != user["tg_id"]:
-        name = user["first_name"] or "Кто-то"
-        await notify(author_tg, f"💬 <b>{name}</b> оставил комментарий:\n\n<i>{text[:200]}</i>")
-    return jr({"comments": get_comments(post_id, user["id"])})
-
-
-async def api_delete_comment(request):
-    user = await current_user(request)
-    if not user:
-        return jr({"error": "unauthorized"}, 401)
-    try:
-        comment_id = int(request.match_info["comment_id"])
-    except (KeyError, ValueError):
-        return jr({"error": "bad comment id"}, 400)
-    if delete_comment(user["id"], comment_id):
-        return jr({"ok": True})
-    return jr({"error": "not found or not yours"}, 403)
-
-
 async def api_users(request):
     user = await current_user(request)
     if not user:
@@ -593,36 +645,16 @@ async def api_user_detail(request):
         user_id = int(request.match_info["user_id"])
     except (KeyError, ValueError):
         return jr({"error": "bad user id"}, 400)
-    target = get_user_by_id(user_id, user["id"])
+    target = get_user_by_id(user_id)
     if not target:
         return jr({"error": "not found"}, 404)
-    posts = get_user_posts(user_id, user["id"])
-    return jr({"user": target, "posts": posts})
-
-
-async def api_follow(request):
-    user = await current_user(request)
-    if not user:
-        return jr({"error": "unauthorized"}, 401)
-    try:
-        target_id = int(request.match_info["user_id"])
-    except (KeyError, ValueError):
-        return jr({"error": "bad user id"}, 400)
-    result = toggle_follow(user["id"], target_id)
-    if result is None:
-        return jr({"error": "cannot follow yourself"}, 400)
-    if result["following"]:
-        target_tg = get_user_tg_id(target_id)
-        if target_tg:
-            name = user["first_name"] or "Кто-то"
-            await notify(target_tg, f"👥 <b>{name}</b> подписался на тебя.")
-    return jr(result)
+    return jr({"user": _user_dict(target)})
 
 
 # ============ BOT ============
 def open_app_kb():
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="⚡️ Открыть Knot", web_app=WebAppInfo(url=WEBAPP_MENU_URL))
+        InlineKeyboardButton(text="💬 Открыть Knot", web_app=WebAppInfo(url=WEBAPP_MENU_URL))
     ]])
 
 
@@ -631,8 +663,8 @@ async def cmd_start(msg: Message):
     name = msg.from_user.first_name or "друг"
     await msg.answer(
         f"Привет, <b>{name}</b>! 👋\n\n"
-        f"<b>⚡️ Knot</b> — твоя соцсеть в Telegram.\n"
-        f"Пиши посты, читай других, подписывайся.\n\n"
+        f"<b>💬 Knot</b> — мессенджер в Telegram.\n"
+        f"Найди людей, начни переписку.\n\n"
         f"Жми кнопку 👇",
         reply_markup=open_app_kb(),
     )
@@ -640,20 +672,12 @@ async def cmd_start(msg: Message):
 
 @dp.message(Command("help"))
 async def cmd_help(msg: Message):
-    await msg.answer(
-        "<b>Команды:</b>\n"
-        "• /start — открыть Knot\n"
-        "• /help — справка\n"
-        "• /about — о проекте"
-    )
+    await msg.answer("<b>Команды:</b>\n• /start — открыть Knot\n• /help — справка\n• /about — о проекте")
 
 
 @dp.message(Command("about"))
 async def cmd_about(msg: Message):
-    await msg.answer(
-        "⚡️ <b>Knot</b>\n<i>Tie your world together</i>\n\n"
-        "Микроблог прямо в Telegram."
-    )
+    await msg.answer("💬 <b>Knot</b>\n<i>Tie your world together</i>\n\nМессенджер прямо в Telegram.")
 
 
 # ============ WEBHOOK / APP ============
@@ -667,23 +691,17 @@ NO_CACHE_HEADERS = {
 async def on_startup(app):
     init_db()
     logging.info("🗄️ БД инициализирована")
-
     webhook_url = f"{WEBAPP_URL.rstrip('/')}{WEBHOOK_PATH}"
-    await bot.set_webhook(url=webhook_url, secret_token=WEBHOOK_SECRET,
-                          drop_pending_updates=True)
+    await bot.set_webhook(url=webhook_url, secret_token=WEBHOOK_SECRET, drop_pending_updates=True)
     try:
         await bot.set_chat_menu_button(
-            menu_button=MenuButtonWebApp(
-                text="Открыть Knot", web_app=WebAppInfo(url=WEBAPP_MENU_URL)
-            )
-        )
+            menu_button=MenuButtonWebApp(text="Открыть Knot", web_app=WebAppInfo(url=WEBAPP_MENU_URL)))
     except Exception as e:
         logging.warning(f"menu button: {e}")
-
     me = await bot.get_me()
-    logging.info(f"✅ Webhook установлен: {webhook_url}")
-    logging.info(f"✅ Бот запущен: @{me.username}")
-    logging.info(f"✅ Mini App URL: {WEBAPP_MENU_URL}")
+    logging.info(f"✅ Webhook: {webhook_url}")
+    logging.info(f"✅ Бот: @{me.username}")
+    logging.info(f"✅ Mini App: {WEBAPP_MENU_URL}")
 
 
 async def on_shutdown(app):
@@ -693,26 +711,25 @@ async def on_shutdown(app):
 
 def create_app():
     app = web.Application(client_max_size=10 * 1024 * 1024)
-
     handler = SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=WEBHOOK_SECRET)
     handler.register(app, path=WEBHOOK_PATH)
     setup_application(app, dp, bot=bot)
 
     app.router.add_get("/api/me", api_me)
     app.router.add_post("/api/me/bio", api_update_bio)
-    app.router.add_get("/api/feed", api_feed)
-    app.router.add_post("/api/posts", api_create_post)
+    app.router.add_get("/api/dialogs", api_dialogs)
+    app.router.add_get("/api/messages/{user_id}", api_messages)
+    app.router.add_post("/api/messages/{user_id}", api_send_message)
+    app.router.add_get("/api/messages/{user_id}/new", api_new_messages)
+    app.router.add_get("/api/messages/{user_id}/statuses", api_message_statuses)
+    app.router.add_post("/api/messages/{user_id}/read", api_mark_read)
+    app.router.add_delete("/api/messages/{message_id}", api_delete_message)
+    app.router.add_post("/api/messages/{message_id}/react", api_react)
+    app.router.add_get("/api/search-messages", api_search_messages)
     app.router.add_post("/api/upload", api_upload_photo)
-    app.router.add_delete("/api/posts/{post_id}", api_delete_post)
-    app.router.add_get("/api/posts/{post_id}", api_post_detail)
-    app.router.add_post("/api/posts/{post_id}/like", api_like)
-    app.router.add_post("/api/posts/{post_id}/comments", api_add_comment)
-    app.router.add_delete("/api/comments/{comment_id}", api_delete_comment)
-    app.router.add_get("/api/my-posts", api_my_posts)
     app.router.add_get("/api/users", api_users)
     app.router.add_get("/api/search", api_search_users)
     app.router.add_get("/api/users/{user_id}", api_user_detail)
-    app.router.add_post("/api/users/{user_id}/follow", api_follow)
 
     base_dir = os.path.dirname(os.path.abspath(__file__))
     index_file = os.path.join(base_dir, "index.html")
