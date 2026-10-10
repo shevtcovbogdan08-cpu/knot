@@ -7,161 +7,175 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-
   body {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background: var(--tg-theme-bg-color, #ffffff);
-    color: var(--tg-theme-text-color, #000000);
+    background: var(--tg-theme-bg-color, #fff);
+    color: var(--tg-theme-text-color, #000);
     padding: 12px 12px 90px;
     min-height: 100vh;
   }
-
   .header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
+    display: flex; align-items: center; gap: 10px;
     padding: 8px 4px 14px;
     border-bottom: 1px solid var(--tg-theme-hint-color, #e5e5e5);
     margin-bottom: 14px;
   }
   .header .logo { font-size: 24px; }
   .header .title { font-size: 20px; font-weight: 700; }
+  .header .back {
+    background: none; border: none;
+    color: var(--tg-theme-link-color, #2481cc);
+    font-size: 22px; cursor: pointer; padding: 4px 8px;
+  }
 
   .post {
     background: var(--tg-theme-secondary-bg-color, #f5f5f5);
-    border-radius: 14px;
-    padding: 14px;
-    margin-bottom: 10px;
+    border-radius: 14px; padding: 14px; margin-bottom: 10px;
   }
-  .post-head {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-    margin-bottom: 10px;
-  }
+  .post-head { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+  .post-head.clickable { cursor: pointer; }
   .avatar {
-    width: 38px;
-    height: 38px;
-    border-radius: 50%;
+    width: 38px; height: 38px; border-radius: 50%;
     background: var(--tg-theme-button-color, #2481cc);
-    color: #fff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 600;
-    font-size: 15px;
-    flex-shrink: 0;
-    object-fit: cover;
+    color: #fff; display: flex; align-items: center; justify-content: center;
+    font-weight: 600; font-size: 15px; flex-shrink: 0; object-fit: cover;
   }
   .post-name { font-weight: 600; font-size: 14px; }
   .post-time { font-size: 12px; color: var(--tg-theme-hint-color, #888); }
   .post-text {
-    font-size: 15px;
-    line-height: 1.5;
-    white-space: pre-wrap;
-    word-wrap: break-word;
+    font-size: 15px; line-height: 1.5;
+    white-space: pre-wrap; word-wrap: break-word;
   }
   .post-actions {
-    display: flex;
-    gap: 16px;
-    margin-top: 10px;
+    display: flex; gap: 16px; margin-top: 10px; align-items: center;
   }
-  .like-btn {
-    background: none;
-    border: none;
-    padding: 4px 0;
-    font-size: 14px;
-    cursor: pointer;
+  .action-btn {
+    background: none; border: none; padding: 4px 0;
+    font-size: 14px; cursor: pointer;
     color: var(--tg-theme-hint-color, #888);
-    display: flex;
-    align-items: center;
-    gap: 4px;
+    display: flex; align-items: center; gap: 4px;
   }
-  .like-btn.liked { color: #e91e63; }
+  .action-btn.liked { color: #e91e63; }
+  .action-btn.danger { color: #e74c3c; margin-left: auto; }
 
   .composer {
     background: var(--tg-theme-secondary-bg-color, #f5f5f5);
-    border-radius: 14px;
-    padding: 14px;
-    margin-bottom: 16px;
+    border-radius: 14px; padding: 14px; margin-bottom: 16px;
   }
   textarea {
-    width: 100%;
-    min-height: 70px;
-    resize: vertical;
-    background: var(--tg-theme-bg-color, #ffffff);
-    color: var(--tg-theme-text-color, #000000);
-    border: 1px solid var(--tg-theme-hint-color, #dddddd);
-    border-radius: 10px;
-    padding: 10px;
-    font-family: inherit;
-    font-size: 15px;
+    width: 100%; min-height: 70px; resize: vertical;
+    background: var(--tg-theme-bg-color, #fff);
+    color: var(--tg-theme-text-color, #000);
+    border: 1px solid var(--tg-theme-hint-color, #ddd);
+    border-radius: 10px; padding: 10px;
+    font-family: inherit; font-size: 15px;
   }
   button.primary {
-    width: 100%;
-    padding: 12px;
-    margin-top: 10px;
+    width: 100%; padding: 12px; margin-top: 10px;
     background: var(--tg-theme-button-color, #2481cc);
-    color: var(--tg-theme-button-text-color, #ffffff);
-    border: none;
-    border-radius: 10px;
-    font-size: 15px;
-    font-weight: 600;
-    cursor: pointer;
+    color: var(--tg-theme-button-text-color, #fff);
+    border: none; border-radius: 10px;
+    font-size: 15px; font-weight: 600; cursor: pointer;
   }
   button.primary:disabled { opacity: 0.5; }
+  button.small {
+    padding: 6px 14px; font-size: 13px; margin: 0;
+    border-radius: 8px; width: auto;
+  }
+  button.outline {
+    background: transparent;
+    color: var(--tg-theme-button-color, #2481cc);
+    border: 1px solid var(--tg-theme-button-color, #2481cc);
+  }
 
   .tabs {
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    background: var(--tg-theme-bg-color, #ffffff);
+    position: fixed; bottom: 0; left: 0; right: 0;
+    background: var(--tg-theme-bg-color, #fff);
     border-top: 1px solid var(--tg-theme-hint-color, #e5e5e5);
-    display: flex;
-    justify-content: space-around;
+    display: flex; justify-content: space-around;
     padding: 8px 0 10px;
   }
   .tab {
-    background: none;
-    border: none;
-    color: var(--tg-theme-hint-color, #888888);
-    font-size: 11px;
-    padding: 4px 16px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
+    background: none; border: none;
+    color: var(--tg-theme-hint-color, #888);
+    font-size: 11px; padding: 4px 12px;
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
     cursor: pointer;
   }
   .tab.active { color: var(--tg-theme-button-color, #2481cc); }
   .tab .icon { font-size: 20px; }
 
-  .empty {
-    text-align: center;
-    color: var(--tg-theme-hint-color, #888888);
-    padding: 40px 20px;
-    font-size: 14px;
+  .empty { text-align: center; color: var(--tg-theme-hint-color, #888); padding: 40px 20px; font-size: 14px; }
+  .loading { text-align: center; padding: 20px; color: var(--tg-theme-hint-color, #888); }
+
+  .switcher {
+    display: flex; gap: 8px; margin-bottom: 14px;
   }
-  .loading {
-    text-align: center;
-    padding: 20px;
-    color: var(--tg-theme-hint-color, #888888);
+  .switcher button {
+    flex: 1; padding: 8px; font-size: 13px;
+    background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+    color: var(--tg-theme-text-color, #000);
+    border: none; border-radius: 10px; cursor: pointer;
+    font-weight: 500;
+  }
+  .switcher button.active {
+    background: var(--tg-theme-button-color, #2481cc);
+    color: var(--tg-theme-button-text-color, #fff);
+  }
+
+  .comment {
+    background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+    border-radius: 10px; padding: 10px 12px; margin-bottom: 8px;
+  }
+  .comment-head {
+    display: flex; gap: 8px; align-items: center; margin-bottom: 6px;
+  }
+  .comment-head .avatar { width: 28px; height: 28px; font-size: 12px; }
+  .comment-name { font-size: 13px; font-weight: 600; }
+  .comment-time { font-size: 11px; color: var(--tg-theme-hint-color, #888); margin-left: auto; }
+  .comment-text { font-size: 14px; line-height: 1.4; word-wrap: break-word; }
+  .comment-del {
+    background: none; border: none; color: var(--tg-theme-hint-color, #888);
+    font-size: 12px; cursor: pointer; padding: 2px 4px;
+  }
+
+  .user-row {
+    display: flex; gap: 12px; align-items: center;
+    background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+    border-radius: 12px; padding: 12px; margin-bottom: 8px;
+    cursor: pointer;
+  }
+  .user-row .avatar { width: 44px; height: 44px; }
+  .user-info { flex: 1; min-width: 0; }
+  .user-name { font-weight: 600; font-size: 15px; }
+  .user-meta { font-size: 12px; color: var(--tg-theme-hint-color, #888); margin-top: 2px; }
+  .user-row button { padding: 6px 12px; font-size: 12px; margin: 0; width: auto; }
+
+  .profile-head {
+    display: flex; gap: 14px; align-items: center;
+    background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+    border-radius: 14px; padding: 16px; margin-bottom: 16px;
+  }
+  .profile-head .avatar { width: 64px; height: 64px; font-size: 24px; }
+  .profile-stats {
+    display: flex; gap: 14px; margin-top: 6px;
+    font-size: 12px; color: var(--tg-theme-hint-color, #888);
   }
 </style>
 </head>
 <body>
 
-<div class="header">
+<div id="header" class="header">
   <div class="logo">⚡️</div>
   <div class="title">Knot</div>
 </div>
 
 <div id="view"></div>
 
-<div class="tabs">
+<div class="tabs" id="tabs">
   <button class="tab active" data-view="feed"><span class="icon">🏠</span>Лента</button>
   <button class="tab" data-view="create"><span class="icon">✏️</span>Пост</button>
+  <button class="tab" data-view="people"><span class="icon">👥</span>Люди</button>
   <button class="tab" data-view="profile"><span class="icon">👤</span>Профиль</button>
 </div>
 
@@ -172,6 +186,7 @@ tg.expand();
 tg.setHeaderColor('secondary_bg_color');
 
 const INIT_DATA = tg.initData;
+let feedFilter = 'all'; // all | following
 
 // ===== API =====
 async function api(path, opts = {}) {
@@ -190,68 +205,214 @@ async function api(path, opts = {}) {
   return res.json();
 }
 
-// ===== UI utils =====
+// ===== Utils =====
 function escapeHtml(s) {
   return (s || '').replace(/[&<>"']/g, c => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;'
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
 }
-
 function timeAgo(iso) {
   const d = new Date(iso + 'Z');
   const diff = (Date.now() - d.getTime()) / 1000;
   if (diff < 60) return 'только что';
-  if (diff < 3600) return Math.floor(diff / 60) + ' мин';
-  if (diff < 86400) return Math.floor(diff / 3600) + ' ч';
-  return Math.floor(diff / 86400) + ' д';
+  if (diff < 3600) return Math.floor(diff/60) + ' мин';
+  if (diff < 86400) return Math.floor(diff/3600) + ' ч';
+  return Math.floor(diff/86400) + ' д';
 }
-
-function avatarHtml(user) {
-  if (user.photo_url) {
-    return `<img class="avatar" src="${user.photo_url}" alt="">`;
-  }
+function avatarHtml(user, cls = '') {
+  if (user.photo_url) return `<img class="avatar ${cls}" src="${user.photo_url}" alt="">`;
   const letter = (user.first_name || '?')[0].toUpperCase();
-  return `<div class="avatar">${letter}</div>`;
+  return `<div class="avatar ${cls}">${letter}</div>`;
+}
+function haptic(type = 'light') {
+  if (type === 'light') tg.HapticFeedback?.impactOccurred('light');
+  else if (type === 'success') tg.HapticFeedback?.notificationOccurred('success');
+  else if (type === 'error') tg.HapticFeedback?.notificationOccurred('error');
 }
 
 // ===== Views =====
-async function renderFeed() {
-  const view = document.getElementById('view');
-  view.innerHTML = '<div class="loading">Загрузка…</div>';
-  try {
-    const { posts } = await api('/api/feed');
-    if (!posts.length) {
-      view.innerHTML = '<div class="empty">Пока пусто.<br>Стань первым — нажми ✏️ внизу.</div>';
-      return;
-    }
-    view.innerHTML = posts.map(p => `
-      <div class="post" data-post-id="${p.id}">
-        <div class="post-head">
-          ${avatarHtml(p)}
-          <div>
-            <div class="post-name">${escapeHtml(p.first_name)} ${escapeHtml(p.last_name || '')}</div>
-            <div class="post-time">${timeAgo(p.created_at)}</div>
-          </div>
-        </div>
-        <div class="post-text">${escapeHtml(p.text)}</div>
-        <div class="post-actions">
-          <button class="like-btn ${p.liked_by_me ? 'liked' : ''}" onclick="likePost(${p.id}, this)">
-            ${p.liked_by_me ? '❤️' : '🤍'} <span>${p.likes_count}</span>
-          </button>
-        </div>
-      </div>
-    `).join('');
-  } catch (e) {
-    view.innerHTML = `<div class="empty">Ошибка: ${escapeHtml(e.message)}</div>`;
+const view = () => document.getElementById('view');
+
+function setHeader(showBack = false, title = 'Knot') {
+  const h = document.getElementById('header');
+  if (showBack) {
+    h.innerHTML = `<button class="back" onclick="switchTab('feed')">←</button><div class="title">${title}</div>`;
+  } else {
+    h.innerHTML = `<div class="logo">⚡️</div><div class="title">Knot</div>`;
   }
 }
 
+function setTabsVisible(v) {
+  document.getElementById('tabs').style.display = v ? 'flex' : 'none';
+}
+
+// ---------- FEED ----------
+async function renderFeed() {
+  setHeader(false);
+  setTabsVisible(true);
+  view().innerHTML = `
+    <div class="switcher">
+      <button id="sw-all" class="${feedFilter==='all'?'active':''}">🌍 Все</button>
+      <button id="sw-following" class="${feedFilter==='following'?'active':''}">👥 Подписки</button>
+    </div>
+    <div id="feed-body" class="loading">Загрузка…</div>
+  `;
+  document.getElementById('sw-all').onclick = () => { feedFilter = 'all'; renderFeed(); };
+  document.getElementById('sw-following').onclick = () => { feedFilter = 'following'; renderFeed(); };
+
+  try {
+    const q = feedFilter === 'following' ? '?only_following=1' : '';
+    const { posts } = await api('/api/feed' + q);
+    const body = document.getElementById('feed-body');
+    if (!posts.length) {
+      body.className = 'empty';
+      body.innerHTML = feedFilter === 'following'
+        ? 'Ты пока ни на кого не подписан.<br>Открой таб 👥 и подпишись!'
+        : 'Пока пусто. Стань первым — нажми ✏️ внизу.';
+      return;
+    }
+    body.className = '';
+    body.innerHTML = posts.map(postHtml).join('');
+  } catch (e) {
+    document.getElementById('feed-body').innerHTML = `<div class="empty">Ошибка: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function postHtml(p) {
+  return `
+    <div class="post" data-post-id="${p.id}">
+      <div class="post-head clickable" onclick="openProfile(${p.user_id})">
+        ${avatarHtml(p)}
+        <div>
+          <div class="post-name">${escapeHtml(p.first_name)} ${escapeHtml(p.last_name || '')}</div>
+          <div class="post-time">${timeAgo(p.created_at)}</div>
+        </div>
+      </div>
+      <div class="post-text" onclick="openPost(${p.id})" style="cursor:pointer">${escapeHtml(p.text)}</div>
+      <div class="post-actions">
+        <button class="action-btn ${p.liked_by_me ? 'liked' : ''}" onclick="likePost(${p.id}, this)">
+          ${p.liked_by_me ? '❤️' : '🤍'} <span>${p.likes_count}</span>
+        </button>
+        <button class="action-btn" onclick="openPost(${p.id})">
+          💬 <span>${p.comments_count}</span>
+        </button>
+        ${p.is_mine ? `<button class="action-btn danger" onclick="deletePost(${p.id})">🗑 Удалить</button>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+async function likePost(postId, btn) {
+  try {
+    const { liked, count } = await api(`/api/posts/${postId}/like`, { method: 'POST' });
+    btn.classList.toggle('liked', liked);
+    btn.innerHTML = `${liked ? '❤️' : '🤍'} <span>${count}</span>`;
+    haptic('light');
+  } catch (e) { console.error(e); }
+}
+
+async function deletePost(postId) {
+  if (!confirm('Удалить пост?')) return;
+  try {
+    await api(`/api/posts/${postId}`, { method: 'DELETE' });
+    haptic('success');
+    renderFeed();
+  } catch (e) { alert('Ошибка: ' + e.message); }
+}
+
+// ---------- POST DETAIL ----------
+async function openPost(postId) {
+  setHeader(true, 'Пост');
+  setTabsVisible(false);
+  view().innerHTML = '<div class="loading">Загрузка…</div>';
+  try {
+    const { post, comments } = await api(`/api/posts/${postId}`);
+    view().innerHTML = `
+      <div class="post">
+        <div class="post-head clickable" onclick="openProfile(${post.user_id})">
+          ${avatarHtml(post)}
+          <div>
+            <div class="post-name">${escapeHtml(post.first_name)} ${escapeHtml(post.last_name || '')}</div>
+            <div class="post-time">${timeAgo(post.created_at)}</div>
+          </div>
+        </div>
+        <div class="post-text">${escapeHtml(post.text)}</div>
+        <div class="post-actions">
+          <button class="action-btn ${post.liked_by_me ? 'liked' : ''}" onclick="likePost(${post.id}, this)">
+            ${post.liked_by_me ? '❤️' : '🤍'} <span>${post.likes_count}</span>
+          </button>
+          <span class="action-btn">💬 <span>${comments.length}</span></span>
+          ${post.is_mine ? `<button class="action-btn danger" onclick="deletePost(${post.id})">🗑 Удалить</button>` : ''}
+        </div>
+      </div>
+
+      <div class="composer">
+        <textarea id="comment-text" placeholder="Написать комментарий…" maxlength="500"></textarea>
+        <button class="primary" id="send-comment">Отправить</button>
+      </div>
+
+      <div style="font-weight:600;margin:14px 4px 8px">Комментарии (${comments.length})</div>
+      <div id="comments-list">
+        ${comments.length ? comments.map(commentHtml).join('') : '<div class="empty">Пока нет комментариев</div>'}
+      </div>
+    `;
+    document.getElementById('send-comment').onclick = () => sendComment(postId);
+  } catch (e) {
+    view().innerHTML = `<div class="empty">Ошибка: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function commentHtml(c) {
+  return `
+    <div class="comment">
+      <div class="comment-head">
+        ${avatarHtml(c)}
+        <div class="comment-name">${escapeHtml(c.first_name)}</div>
+        <div class="comment-time">${timeAgo(c.created_at)}</div>
+        ${c.is_mine ? `<button class="comment-del" onclick="deleteComment(${c.id})">🗑</button>` : ''}
+      </div>
+      <div class="comment-text">${escapeHtml(c.text)}</div>
+    </div>
+  `;
+}
+
+async function sendComment(postId) {
+  const input = document.getElementById('comment-text');
+  const text = input.value.trim();
+  if (!text) return;
+  const btn = document.getElementById('send-comment');
+  btn.disabled = true; btn.textContent = 'Отправляем…';
+  try {
+    const { comments } = await api(`/api/posts/${postId}/comments`, {
+      method: 'POST',
+      body: JSON.stringify({ text })
+    });
+    document.getElementById('comments-list').innerHTML = comments.map(commentHtml).join('');
+    input.value = '';
+    btn.disabled = false; btn.textContent = 'Отправить';
+    haptic('success');
+  } catch (e) {
+    alert('Ошибка: ' + e.message);
+    btn.disabled = false; btn.textContent = 'Отправить';
+  }
+}
+
+async function deleteComment(commentId) {
+  if (!confirm('Удалить комментарий?')) return;
+  try {
+    await api(`/api/comments/${commentId}`, { method: 'DELETE' });
+    // Перезагрузим текущий пост
+    const m = document.querySelector('.post[data-post-id]');
+    if (m) openPost(parseInt(m.dataset.postId));
+    haptic('success');
+  } catch (e) { alert('Ошибка: ' + e.message); }
+}
+
+// ---------- CREATE ----------
 async function renderCreate() {
-  document.getElementById('view').innerHTML = `
+  setHeader(false);
+  setTabsVisible(true);
+  view().innerHTML = `
     <div class="composer">
       <textarea id="post-text" placeholder="Что нового?" maxlength="1000"></textarea>
       <button class="primary" id="publish">Опубликовать</button>
@@ -261,81 +422,148 @@ async function renderCreate() {
     const text = document.getElementById('post-text').value.trim();
     if (!text) return;
     const btn = document.getElementById('publish');
-    btn.disabled = true;
-    btn.textContent = 'Публикуем…';
+    btn.disabled = true; btn.textContent = 'Публикуем…';
     try {
-      await api('/api/posts', {
-        method: 'POST',
-        body: JSON.stringify({ text })
-      });
-      tg.HapticFeedback?.notificationOccurred('success');
+      await api('/api/posts', { method: 'POST', body: JSON.stringify({ text }) });
+      haptic('success');
       switchTab('feed');
     } catch (e) {
       alert('Ошибка: ' + e.message);
-      btn.disabled = false;
-      btn.textContent = 'Опубликовать';
+      btn.disabled = false; btn.textContent = 'Опубликовать';
     }
   };
 }
 
+// ---------- PEOPLE ----------
+async function renderPeople() {
+  setHeader(false);
+  setTabsVisible(true);
+  view().innerHTML = '<div class="loading">Загрузка…</div>';
+  try {
+    const { users } = await api('/api/users');
+    if (!users.length) {
+      view().innerHTML = '<div class="empty">Пока никого нет</div>';
+      return;
+    }
+    view().innerHTML = users.map(userRowHtml).join('');
+  } catch (e) {
+    view().innerHTML = `<div class="empty">Ошибка: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function userRowHtml(u) {
+  return `
+    <div class="user-row" data-user-id="${u.id}">
+      <div onclick="openProfile(${u.id})" style="display:flex;gap:12px;align-items:center;flex:1;min-width:0">
+        ${avatarHtml(u)}
+        <div class="user-info">
+          <div class="user-name">${escapeHtml(u.first_name)} ${escapeHtml(u.last_name || '')}</div>
+          <div class="user-meta">
+            ${u.username ? '@' + escapeHtml(u.username) + ' · ' : ''}
+            ${u.followers_count} подписчиков · ${u.posts_count} постов
+          </div>
+        </div>
+      </div>
+      <button class="primary small ${u.followed_by_me ? 'outline' : ''}" onclick="event.stopPropagation();followUser(${u.id}, this)">
+        ${u.followed_by_me ? 'Отписаться' : 'Подписаться'}
+      </button>
+    </div>
+  `;
+}
+
+async function followUser(userId, btn) {
+  try {
+    const { following } = await api(`/api/users/${userId}/follow`, { method: 'POST' });
+    btn.classList.toggle('outline', following);
+    btn.textContent = following ? 'Отписаться' : 'Подписаться';
+    haptic('light');
+  } catch (e) { alert('Ошибка: ' + e.message); }
+}
+
+// ---------- PROFILE ----------
 async function renderProfile() {
-  const view = document.getElementById('view');
-  view.innerHTML = '<div class="loading">Загрузка…</div>';
+  setHeader(false);
+  setTabsVisible(true);
+  view().innerHTML = '<div class="loading">Загрузка…</div>';
   try {
     const [{ user }, { posts }] = await Promise.all([
       api('/api/me'),
       api('/api/my-posts'),
     ]);
-    view.innerHTML = `
-      <div class="composer" style="display:flex;gap:12px;align-items:center">
+    view().innerHTML = `
+      <div class="profile-head">
         ${avatarHtml(user)}
         <div>
-          <div style="font-weight:700;font-size:16px">
-            ${escapeHtml(user.first_name)} ${escapeHtml(user.last_name || '')}
-          </div>
-          <div style="color:var(--tg-theme-hint-color);font-size:13px">
+          <div style="font-weight:700;font-size:17px">${escapeHtml(user.first_name)} ${escapeHtml(user.last_name || '')}</div>
+          <div style="color:var(--tg-theme-hint-color);font-size:13px;margin-top:2px">
             ${user.username ? '@' + escapeHtml(user.username) : 'без username'}
           </div>
         </div>
       </div>
-      <div style="font-weight:600;margin:14px 4px 8px">Мои посты (${posts.length})</div>
-      ${posts.length ? posts.map(p => `
-        <div class="post">
-          <div class="post-time" style="margin-bottom:6px">${timeAgo(p.created_at)}</div>
-          <div class="post-text">${escapeHtml(p.text)}</div>
-          <div class="post-actions">
-            <span class="like-btn liked" style="cursor:default">❤️ ${p.likes_count}</span>
-          </div>
-        </div>
-      `).join('') : '<div class="empty">У тебя пока нет постов</div>'}
+      <div style="font-weight:600;margin:0 4px 8px">Мои посты (${posts.length})</div>
+      ${posts.length ? posts.map(postHtml).join('') : '<div class="empty">У тебя пока нет постов</div>'}
     `;
   } catch (e) {
-    view.innerHTML = `<div class="empty">Ошибка: ${escapeHtml(e.message)}</div>`;
+    view().innerHTML = `<div class="empty">Ошибка: ${escapeHtml(e.message)}</div>`;
   }
 }
 
-async function likePost(postId, btn) {
+// ---------- OTHER PROFILE ----------
+async function openProfile(userId) {
+  setHeader(true, 'Профиль');
+  setTabsVisible(false);
+  view().innerHTML = '<div class="loading">Загрузка…</div>';
   try {
-    const { liked, count } = await api(`/api/posts/${postId}/like`, { method: 'POST' });
-    btn.classList.toggle('liked', liked);
-    btn.innerHTML = `${liked ? '❤️' : '🤍'} <span>${count}</span>`;
-    tg.HapticFeedback?.impactOccurred('light');
+    const { user, posts } = await api(`/api/users/${userId}`);
+    const isMe = user.id === (await api('/api/me')).user.id;
+    view().innerHTML = `
+      <div class="profile-head">
+        ${avatarHtml(user)}
+        <div style="flex:1">
+          <div style="font-weight:700;font-size:17px">${escapeHtml(user.first_name)} ${escapeHtml(user.last_name || '')}</div>
+          <div style="color:var(--tg-theme-hint-color);font-size:13px;margin-top:2px">
+            ${user.username ? '@' + escapeHtml(user.username) : 'без username'}
+          </div>
+          <div class="profile-stats">
+            <span><b>${user.followers_count}</b> подписчиков</span>
+            <span><b>${user.following_count}</b> подписок</span>
+            <span><b>${user.posts_count}</b> постов</span>
+          </div>
+        </div>
+      </div>
+      ${!isMe ? `
+        <button class="primary ${user.followed_by_me ? 'outline' : ''}" id="follow-btn" style="margin-bottom:14px">
+          ${user.followed_by_me ? 'Отписаться' : 'Подписаться'}
+        </button>
+      ` : ''}
+      <div style="font-weight:600;margin:0 4px 8px">Посты (${posts.length})</div>
+      ${posts.length ? posts.map(postHtml).join('') : '<div class="empty">Пока нет постов</div>'}
+    `;
+    const fb = document.getElementById('follow-btn');
+    if (fb) {
+      fb.onclick = async () => {
+        const { following } = await api(`/api/users/${userId}/follow`, { method: 'POST' });
+        fb.classList.toggle('outline', following);
+        fb.textContent = following ? 'Отписаться' : 'Подписаться';
+        haptic('light');
+      };
+    }
   } catch (e) {
-    console.error(e);
+    view().innerHTML = `<div class="empty">Ошибка: ${escapeHtml(e.message)}</div>`;
   }
 }
 
-// ===== Tabs =====
+// ---------- TABS ----------
 const renderers = {
   feed: renderFeed,
   create: renderCreate,
+  people: renderPeople,
   profile: renderProfile,
 };
 
 function switchTab(name) {
-  document.querySelectorAll('.tab').forEach(t => {
-    t.classList.toggle('active', t.dataset.view === name);
-  });
+  document.querySelectorAll('.tab').forEach(t =>
+    t.classList.toggle('active', t.dataset.view === name));
   renderers[name]();
 }
 
@@ -343,7 +571,7 @@ document.querySelectorAll('.tab').forEach(t => {
   t.onclick = () => switchTab(t.dataset.view);
 });
 
-// ===== Init =====
+// ---------- Init ----------
 switchTab('feed');
 </script>
 </body>
