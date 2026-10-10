@@ -19,7 +19,7 @@ from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_applicati
 from aiohttp import web
 
 # ============ НАСТРОЙКИ ============
-BOT_TOKEN = "СЮДА_ВСТАВЬ_ТОКЕН"
+BOT_TOKEN = "8655854186:AAFvMUovXhs09QOusCcQ6grU9QarirOtjVY"
 WEBAPP_URL = "https://bot-1791632515-5832-sheva12.bothost.tech"
 WEBAPP_MENU_URL = WEBAPP_URL + "?v=5"
 WEBHOOK_PATH = "/webhook"
