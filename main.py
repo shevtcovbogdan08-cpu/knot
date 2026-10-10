@@ -656,6 +656,13 @@ async def cmd_about(msg: Message):
 
 
 # ============ WEBHOOK / APP ============
+NO_CACHE_HEADERS = {
+    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+    "Pragma": "no-cache",
+    "Expires": "0",
+}
+
+
 async def on_startup(app):
     init_db()
     logging.info("🗄️ БД инициализирована")
@@ -716,11 +723,13 @@ def create_app():
     async def index(request):
         if not os.path.exists(index_file):
             return web.Response(text="index.html not found", status=404)
-        return web.FileResponse(index_file)
+        return web.FileResponse(index_file, headers=NO_CACHE_HEADERS)
 
     async def favicon(request):
         ico = os.path.join(public_dir, "favicon.ico")
-        return web.FileResponse(ico) if os.path.exists(ico) else web.Response(status=204)
+        if os.path.exists(ico):
+            return web.FileResponse(ico, headers=NO_CACHE_HEADERS)
+        return web.Response(status=204, headers=NO_CACHE_HEADERS)
 
     app.router.add_get("/", index)
     app.router.add_get("/favicon.ico", favicon)
