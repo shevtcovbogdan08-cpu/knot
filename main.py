@@ -21,7 +21,7 @@ from aiohttp import web
 # ============ НАСТРОЙКИ ============
 BOT_TOKEN = "8655854186:AAFvMUovXhs09QOusCcQ6grU9QarirOtjVY"
 WEBAPP_URL = "https://bot-1791632515-5832-sheva12.bothost.tech"
-WEBAPP_MENU_URL = WEBAPP_URL + "?v=6"
+WEBAPP_MENU_URL = WEBAPP_URL + "?v=7"
 WEBHOOK_PATH = "/webhook"
 WEBHOOK_SECRET = "knot-secret-2026"
 PORT = int(os.getenv("PORT", 3000))
@@ -182,15 +182,6 @@ def search_users(current_user_id, q, limit=50):
         return [_user_dict(r) for r in cur.fetchall()]
 
 
-def get_dialog_state(user_id, other_id):
-    with _conn() as db:
-        cur = db.execute(
-            "SELECT * FROM dialog_states WHERE user_id = ? AND other_id = ?",
-            (user_id, other_id))
-        r = cur.fetchone()
-        return dict(r) if r else {"pinned": 0, "archived": 0}
-
-
 def toggle_pin(user_id, other_id):
     with _conn() as db:
         cur = db.execute(
@@ -248,17 +239,19 @@ def get_dialogs(user_id, include_archived=False):
             LEFT JOIN dialog_states ds ON ds.user_id = ? AND ds.other_id = u.id
             ORDER BY ds.pinned DESC, m.id DESC
         """, (user_id, user_id, user_id, user_id, user_id))
-        rows = [{
-            "user": {"id": r["id"], "tg_id": r["tg_id"], "username": r["username"],
-                     "first_name": r["first_name"], "last_name": r["last_name"],
-                     "photo_url": r["photo_url"], "bio": r["bio"],
-                     "is_verified": bool(r["is_verified"]), "last_seen": r["last_seen"]},
-            "last_text": r["last_text"], "last_photo": r["last_photo"],
-            "last_from": r["last_from"], "last_at": r["last_at"],
-            "unread": r["unread"],
-            "pinned": bool(r["pinned"]), "archived": bool(r["archived"]),
-        } for r in rows]
-        return [d for d in rows if d["archived"] == include_archived]
+        result = []
+        for r in cur.fetchall():
+            result.append({
+                "user": {"id": r["id"], "tg_id": r["tg_id"], "username": r["username"],
+                         "first_name": r["first_name"], "last_name": r["last_name"],
+                         "photo_url": r["photo_url"], "bio": r["bio"],
+                         "is_verified": bool(r["is_verified"]), "last_seen": r["last_seen"]},
+                "last_text": r["last_text"], "last_photo": r["last_photo"],
+                "last_from": r["last_from"], "last_at": r["last_at"],
+                "unread": r["unread"],
+                "pinned": bool(r["pinned"]), "archived": bool(r["archived"]),
+            })
+        return [d for d in result if d["archived"] == include_archived]
 
 
 def _attach_reactions(db, user_id, msgs):
@@ -369,9 +362,8 @@ def search_messages(user_id, query, limit=50):
             WHERE (m.from_user_id = ? OR m.to_user_id = ?) AND m.text LIKE ?
             ORDER BY m.id DESC LIMIT ?
         """, (user_id, user_id, user_id, like, limit))
-        rows = cur.fetchall()
         results = []
-        for r in rows:
+        for r in cur.fetchall():
             other = get_user_by_id(r["other_id"])
             results.append({
                 "id": r["id"], "text": r["text"], "created_at": r["created_at"],
@@ -427,21 +419,14 @@ def set_typing(user_id, other_id):
 
 
 def is_typing(user_id, other_id):
-    """other_id печатает user_id?"""
     with _conn() as db:
-        cur = db.execute("""
-            SELECT updated_at FROM typing WHERE user_id = ? AND other_id = ?
-        """, (other_id, user_id))
+        cur = db.execute("SELECT (julianday('now') - julianday(updated_at)) * 86400 AS diff "
+                         "FROM typing WHERE user_id = ? AND other_id = ?",
+                         (other_id, user_id))
         r = cur.fetchone()
-        if not r:
+        if not r or r["diff"] is None:
             return False
-        row_time = r["updated_at"]
-        if isinstance(row_time, str):
-            cur = db.execute("SELECT (julianday('now') - julianday(?)) * 86400 AS diff", (row_time,))
-            diff = cur.fetchone()["diff"]
-        else:
-            diff = 0
-        return diff is not None and diff < 6
+        return r["diff"] < 6
 
 
 async def notify(tg_id, text, chat_with=None):
