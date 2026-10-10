@@ -26,7 +26,7 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "knot-secret-2026")
 PORT = int(os.getenv("PORT", 3000))
 DB_PATH = "knot.db"
 UPLOAD_DIR = "uploads"
-MAX_PHOTO_SIZE = 5 * 1024 * 1024  # 5 МБ
+MAX_PHOTO_SIZE = 5 * 1024 * 1024
 
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN не задан")
@@ -107,7 +107,6 @@ def init_db():
             PRIMARY KEY (follower_id, following_id)
         );
         """)
-        # миграция на случай старой БД без колонки photo_url
         try:
             db.execute("ALTER TABLE posts ADD COLUMN photo_url TEXT")
         except sqlite3.OperationalError:
@@ -163,11 +162,22 @@ def delete_post(user_id, post_id):
         return True
 
 
+POST_SELECT = """
+    SELECT p.id, p.text, p.photo_url, p.created_at,
+           u.id as user_id, u.tg_id, u.username, u.first_name, u.last_name,
+           u.photo_url as photo_url_user,
+           (SELECT COUNT(*) FROM likes WHERE post_id = p.id) AS likes_count,
+           (SELECT COUNT(*) FROM comments WHERE post_id = p.id) AS comments_count,
+           EXISTS(SELECT 1 FROM likes WHERE post_id = p.id AND user_id = ?) AS liked_by_me
+    FROM posts p JOIN users u ON u.id = p.user_id
+"""
+
+
 def _post_dict(r, current_user_id):
     return {
         "id": r["id"],
         "text": r["text"],
-        "photo_url": r["photo_url"] if "photo_url" in r.keys() else None,
+        "photo_url": r["photo_url"],
         "created_at": r["created_at"],
         "user_id": r["user_id"],
         "tg_id": r["tg_id"],
@@ -180,17 +190,6 @@ def _post_dict(r, current_user_id):
         "liked_by_me": bool(r["liked_by_me"]),
         "is_mine": r["user_id"] == current_user_id,
     }
-
-
-POST_SELECT = """
-    SELECT p.id, p.text, p.photo_url, p.created_at,
-           u.id as user_id, u.tg_id, u.username, u.first_name, u.last_name,
-           u.photo_url as photo_url_user,
-           (SELECT COUNT(*) FROM likes WHERE post_id = p.id) AS likes_count,
-           (SELECT COUNT(*) FROM comments WHERE post_id = p.id) AS comments_count,
-           EXISTS(SELECT 1 FROM likes WHERE post_id = p.id AND user_id = ?) AS liked_by_me
-    FROM posts p JOIN users u ON u.id = p.user_id
-"""
 
 
 def get_feed(current_user_id, only_following=False, limit=50, offset=0):
@@ -226,12 +225,12 @@ def get_post(post_id, current_user_id):
 def get_post_author_tg_id(post_id):
     with _conn() as db:
         cur = db.execute("""
-            SELECT u.tg_id, u.first_name FROM posts p
+            SELECT u.tg_id FROM posts p
             JOIN users u ON u.id = p.user_id
             WHERE p.id = ?
         """, (post_id,))
         row = cur.fetchone()
-        return (row["tg_id"], row["first_name"]) if row else (None, None)
+        return row["tg_id"] if row else None
 
 
 def toggle_like(user_id, post_id):
@@ -312,12 +311,21 @@ def toggle_follow(follower_id, following_id):
         return {"following": following, "followers_count": followers_count}
 
 
-def get_following_tg_id(follower_id, following_id):
-    """Возвращает tg_id того, на кого подписались, для уведомления."""
+def get_user_tg_id(user_id):
     with _conn() as db:
-        cur = db.execute("SELECT tg_id FROM users WHERE id = ?", (following_id,))
+        cur = db.execute("SELECT tg_id FROM users WHERE id = ?", (user_id,))
         row = cur.fetchone()
         return row["tg_id"] if row else None
+
+
+def _user_dict(r):
+    return {
+        "id": r["id"], "tg_id": r["tg_id"], "username": r["username"],
+        "first_name": r["first_name"], "last_name": r["last_name"],
+        "photo_url": r["photo_url"], "bio": r["bio"],
+        "followers_count": r["followers_count"], "posts_count": r["posts_count"],
+        "followed_by_me": bool(r["followed_by_me"]),
+    }
 
 
 def get_users_list(current_user_id, limit=100):
@@ -352,16 +360,6 @@ def search_users(current_user_id, q, limit=50):
         return [_user_dict(r) for r in cur.fetchall()]
 
 
-def _user_dict(r):
-    return {
-        "id": r["id"], "tg_id": r["tg_id"], "username": r["username"],
-        "first_name": r["first_name"], "last_name": r["last_name"],
-        "photo_url": r["photo_url"], "bio": r["bio"] if "bio" in r.keys() else "",
-        "followers_count": r["followers_count"], "posts_count": r["posts_count"],
-        "followed_by_me": bool(r["followed_by_me"]),
-    }
-
-
 def get_user_by_id(user_id, current_user_id):
     with _conn() as db:
         cur = db.execute("""
@@ -378,7 +376,7 @@ def get_user_by_id(user_id, current_user_id):
         return {
             "id": r["id"], "tg_id": r["tg_id"], "username": r["username"],
             "first_name": r["first_name"], "last_name": r["last_name"],
-            "photo_url": r["photo_url"], "bio": r["bio"] if "bio" in r.keys() else "",
+            "photo_url": r["photo_url"], "bio": r["bio"],
             "followers_count": r["followers_count"], "following_count": r["following_count"],
             "posts_count": r["posts_count"], "followed_by_me": bool(r["followed_by_me"]),
         }
@@ -386,7 +384,6 @@ def get_user_by_id(user_id, current_user_id):
 
 # ============ УВЕДОМЛЕНИЯ ============
 async def notify(tg_id, text):
-    """Отправляет уведомление юзеру через бота. Тихо игнорирует ошибки."""
     if not tg_id:
         return
     try:
@@ -457,7 +454,6 @@ async def api_create_post(request):
 
 
 async def api_upload_photo(request):
-    """Принимает multipart/form-data с файлом 'photo'."""
     user = await current_user(request)
     if not user:
         return jr({"error": "unauthorized"}, 401)
@@ -484,8 +480,7 @@ async def api_upload_photo(request):
                 os.remove(fpath)
                 return jr({"error": "photo too large (max 5 MB)"}, 413)
             f.write(chunk)
-    url = f"/uploads/{fname}"
-    return jr({"photo_url": url})
+    return jr({"photo_url": f"/uploads/{fname}"})
 
 
 async def api_delete_post(request):
@@ -496,8 +491,9 @@ async def api_delete_post(request):
         post_id = int(request.match_info["post_id"])
     except (KeyError, ValueError):
         return jr({"error": "bad post id"}, 400)
-    return jr({"ok": delete_post(user["id"], post_id)}) if delete_post(user["id"], post_id) \
-        else jr({"error": "not found or not yours"}, 403)
+    if delete_post(user["id"], post_id):
+        return jr({"ok": True})
+    return jr({"error": "not found or not yours"}, 403)
 
 
 async def api_like(request):
@@ -509,9 +505,8 @@ async def api_like(request):
     except (KeyError, ValueError):
         return jr({"error": "bad post id"}, 400)
     result = toggle_like(user["id"], post_id)
-    # Уведомление автору при лайке (не себе)
     if result["liked"]:
-        author_tg, _ = get_post_author_tg_id(post_id)
+        author_tg = get_post_author_tg_id(post_id)
         if author_tg and author_tg != user["tg_id"]:
             name = user["first_name"] or "Кто-то"
             await notify(author_tg, f"❤️ <b>{name}</b> лайкнул твой пост.")
@@ -552,8 +547,7 @@ async def api_add_comment(request):
     if not text or len(text) > 500:
         return jr({"error": "text must be 1..500 chars"}, 400)
     add_comment(user["id"], post_id, text)
-    # Уведомление автору поста
-    author_tg, _ = get_post_author_tg_id(post_id)
+    author_tg = get_post_author_tg_id(post_id)
     if author_tg and author_tg != user["tg_id"]:
         name = user["first_name"] or "Кто-то"
         await notify(author_tg, f"💬 <b>{name}</b> оставил комментарий:\n\n<i>{text[:200]}</i>")
@@ -568,8 +562,9 @@ async def api_delete_comment(request):
         comment_id = int(request.match_info["comment_id"])
     except (KeyError, ValueError):
         return jr({"error": "bad comment id"}, 400)
-    return jr({"ok": True}) if delete_comment(user["id"], comment_id) \
-        else jr({"error": "not found or not yours"}, 403)
+    if delete_comment(user["id"], comment_id):
+        return jr({"ok": True})
+    return jr({"error": "not found or not yours"}, 403)
 
 
 async def api_users(request):
@@ -616,7 +611,7 @@ async def api_follow(request):
     if result is None:
         return jr({"error": "cannot follow yourself"}, 400)
     if result["following"]:
-        target_tg = get_following_tg_id(user["id"], target_id)
+        target_tg = get_user_tg_id(target_id)
         if target_tg:
             name = user["first_name"] or "Кто-то"
             await notify(target_tg, f"👥 <b>{name}</b> подписался на тебя.")
@@ -692,13 +687,12 @@ async def on_shutdown(app):
 
 
 def create_app():
-    app = web.Application(client_max_size=10 * 1024 * 1024)  # 10 МБ на запрос
+    app = web.Application(client_max_size=10 * 1024 * 1024)
 
     handler = SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=WEBHOOK_SECRET)
     handler.register(app, path=WEBHOOK_PATH)
     setup_application(app, dp, bot=bot)
 
-    # API
     app.router.add_get("/api/me", api_me)
     app.router.add_post("/api/me/bio", api_update_bio)
     app.router.add_get("/api/feed", api_feed)
@@ -730,8 +724,6 @@ def create_app():
 
     app.router.add_get("/", index)
     app.router.add_get("/favicon.ico", favicon)
-
-    # отдаём загруженные фото
     app.router.add_static("/uploads/", path=UPLOAD_DIR, name="uploads")
     if os.path.isdir(public_dir):
         app.router.add_static("/static/", path=public_dir, name="static")
