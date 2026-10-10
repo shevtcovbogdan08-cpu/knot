@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import os
 
@@ -18,7 +17,7 @@ from aiohttp import web
 
 # ============ НАСТРОЙКИ ============
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-WEBAPP_URL = os.getenv("WEBAPP_URL", "")          # https://твой-домен.bothost.tech
+WEBAPP_URL = os.getenv("WEBAPP_URL", "")
 WEBHOOK_PATH = "/webhook"
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "knot-secret-2026")
 PORT = int(os.getenv("PORT", 3000))
@@ -86,7 +85,6 @@ async def cmd_about(msg: Message):
 
 @dp.message(F.web_app_data)
 async def on_webapp_data(msg: Message):
-    """Данные, которые Mini App отправляет через tg.sendData()."""
     data = msg.web_app_data.data
     logging.info(f"WebApp data from {msg.from_user.id}: {data}")
     await msg.answer(
@@ -133,6 +131,7 @@ async def on_shutdown(app: web.Application):
 def create_app() -> web.Application:
     app = web.Application()
 
+    # --- webhook ---
     handler = SimpleRequestHandler(
         dispatcher=dp,
         bot=bot,
@@ -141,6 +140,31 @@ def create_app() -> web.Application:
     handler.register(app, path=WEBHOOK_PATH)
 
     setup_application(app, dp, bot=bot)
+
+    # --- раздача Mini App из папки public/ ---
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    public_dir = os.path.join(base_dir, "public")
+    index_file = os.path.join(public_dir, "index.html")
+
+    async def index(request):
+        if not os.path.exists(index_file):
+            return web.Response(
+                text="index.html не найден в папке public/",
+                status=404,
+            )
+        return web.FileResponse(index_file)
+
+    async def favicon(request):
+        ico = os.path.join(public_dir, "favicon.ico")
+        if os.path.exists(ico):
+            return web.FileResponse(ico)
+        return web.Response(status=204)
+
+    app.router.add_get("/", index)
+    app.router.add_get("/favicon.ico", favicon)
+
+    if os.path.isdir(public_dir):
+        app.router.add_static("/static/", path=public_dir, name="static")
 
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
