@@ -21,7 +21,7 @@ from aiohttp import web
 # ============ НАСТРОЙКИ ============
 BOT_TOKEN = "8655854186:AAFvMUovXhs09QOusCcQ6grU9QarirOtjVY"
 WEBAPP_URL = "https://bot-1791632515-5832-sheva12.bothost.tech"
-WEBAPP_MENU_URL = WEBAPP_URL + "?v=5"
+WEBAPP_MENU_URL = WEBAPP_URL + "?v=6"
 WEBHOOK_PATH = "/webhook"
 WEBHOOK_SECRET = "knot-secret-2026"
 PORT = int(os.getenv("PORT", 3000))
@@ -73,6 +73,7 @@ def init_db():
             tg_id INTEGER UNIQUE NOT NULL,
             username TEXT, first_name TEXT, last_name TEXT,
             photo_url TEXT, bio TEXT DEFAULT '', is_verified INTEGER DEFAULT 0,
+            chat_color TEXT DEFAULT '',
             last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
@@ -80,6 +81,7 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             from_user_id INTEGER NOT NULL, to_user_id INTEGER NOT NULL,
             text TEXT NOT NULL DEFAULT '', photo_url TEXT, reply_to INTEGER,
+            edited INTEGER DEFAULT 0,
             is_read INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
@@ -89,12 +91,24 @@ def init_db():
             message_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
             emoji TEXT NOT NULL, PRIMARY KEY (message_id, user_id)
         );
+        CREATE TABLE IF NOT EXISTS dialog_states (
+            user_id INTEGER NOT NULL, other_id INTEGER NOT NULL,
+            pinned INTEGER DEFAULT 0, archived INTEGER DEFAULT 0,
+            PRIMARY KEY (user_id, other_id)
+        );
+        CREATE TABLE IF NOT EXISTS typing (
+            user_id INTEGER NOT NULL, other_id INTEGER NOT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (user_id, other_id)
+        );
         """)
         for sql in [
             "ALTER TABLE messages ADD COLUMN photo_url TEXT",
             "ALTER TABLE messages ADD COLUMN reply_to INTEGER",
+            "ALTER TABLE messages ADD COLUMN edited INTEGER DEFAULT 0",
             "ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0",
             "ALTER TABLE users ADD COLUMN last_seen TIMESTAMP",
+            "ALTER TABLE users ADD COLUMN chat_color TEXT DEFAULT ''",
         ]:
             try:
                 db.execute(sql)
@@ -124,18 +138,22 @@ def update_bio(user_id, bio):
         db.commit()
 
 
+def update_chat_color(user_id, color):
+    with _conn() as db:
+        db.execute("UPDATE users SET chat_color = ? WHERE id = ?", (color[:20], user_id))
+        db.commit()
+
+
 def _user_dict(r):
     d = {"id": r["id"], "tg_id": r["tg_id"], "username": r["username"],
          "first_name": r["first_name"], "last_name": r["last_name"],
          "photo_url": r["photo_url"], "bio": r["bio"]}
-    try:
-        d["is_verified"] = bool(r["is_verified"])
-    except (KeyError, IndexError):
-        d["is_verified"] = False
-    try:
-        d["last_seen"] = r["last_seen"]
-    except (KeyError, IndexError):
-        d["last_seen"] = None
+    for k, default in [("is_verified", False), ("last_seen", None), ("chat_color", "")]:
+        try:
+            v = r[k]
+            d[k] = bool(v) if k == "is_verified" else v
+        except (KeyError, IndexError):
+            d[k] = default
     return d
 
 
@@ -164,7 +182,50 @@ def search_users(current_user_id, q, limit=50):
         return [_user_dict(r) for r in cur.fetchall()]
 
 
-def get_dialogs(user_id):
+def get_dialog_state(user_id, other_id):
+    with _conn() as db:
+        cur = db.execute(
+            "SELECT * FROM dialog_states WHERE user_id = ? AND other_id = ?",
+            (user_id, other_id))
+        r = cur.fetchone()
+        return dict(r) if r else {"pinned": 0, "archived": 0}
+
+
+def toggle_pin(user_id, other_id):
+    with _conn() as db:
+        cur = db.execute(
+            "SELECT pinned FROM dialog_states WHERE user_id = ? AND other_id = ?",
+            (user_id, other_id))
+        row = cur.fetchone()
+        new_val = 0 if (row and row["pinned"]) else 1
+        if row:
+            db.execute("UPDATE dialog_states SET pinned = ? WHERE user_id = ? AND other_id = ?",
+                       (new_val, user_id, other_id))
+        else:
+            db.execute("INSERT INTO dialog_states (user_id, other_id, pinned) VALUES (?,?,?)",
+                       (user_id, other_id, new_val))
+        db.commit()
+        return {"pinned": bool(new_val)}
+
+
+def toggle_archive(user_id, other_id):
+    with _conn() as db:
+        cur = db.execute(
+            "SELECT archived FROM dialog_states WHERE user_id = ? AND other_id = ?",
+            (user_id, other_id))
+        row = cur.fetchone()
+        new_val = 0 if (row and row["archived"]) else 1
+        if row:
+            db.execute("UPDATE dialog_states SET archived = ? WHERE user_id = ? AND other_id = ?",
+                       (new_val, user_id, other_id))
+        else:
+            db.execute("INSERT INTO dialog_states (user_id, other_id, archived) VALUES (?,?,?)",
+                       (user_id, other_id, new_val))
+        db.commit()
+        return {"archived": bool(new_val)}
+
+
+def get_dialogs(user_id, include_archived=False):
     with _conn() as db:
         cur = db.execute("""
             WITH partners AS (
@@ -178,13 +239,16 @@ def get_dialogs(user_id):
                    m.text AS last_text, m.photo_url AS last_photo,
                    m.from_user_id AS last_from, m.created_at AS last_at,
                    (SELECT COUNT(*) FROM messages
-                    WHERE from_user_id = u.id AND to_user_id = ? AND is_read = 0) AS unread
+                    WHERE from_user_id = u.id AND to_user_id = ? AND is_read = 0) AS unread,
+                   COALESCE(ds.pinned, 0) AS pinned,
+                   COALESCE(ds.archived, 0) AS archived
             FROM partners p
             JOIN users u ON u.id = p.other_id
             JOIN messages m ON m.id = p.last_msg_id
-            ORDER BY m.id DESC
-        """, (user_id, user_id, user_id, user_id))
-        return [{
+            LEFT JOIN dialog_states ds ON ds.user_id = ? AND ds.other_id = u.id
+            ORDER BY ds.pinned DESC, m.id DESC
+        """, (user_id, user_id, user_id, user_id, user_id))
+        rows = [{
             "user": {"id": r["id"], "tg_id": r["tg_id"], "username": r["username"],
                      "first_name": r["first_name"], "last_name": r["last_name"],
                      "photo_url": r["photo_url"], "bio": r["bio"],
@@ -192,7 +256,9 @@ def get_dialogs(user_id):
             "last_text": r["last_text"], "last_photo": r["last_photo"],
             "last_from": r["last_from"], "last_at": r["last_at"],
             "unread": r["unread"],
-        } for r in cur.fetchall()]
+            "pinned": bool(r["pinned"]), "archived": bool(r["archived"]),
+        } for r in rows]
+        return [d for d in rows if d["archived"] == include_archived]
 
 
 def _attach_reactions(db, user_id, msgs):
@@ -219,6 +285,7 @@ def _attach_reactions(db, user_id, msgs):
 def _msg_dict(r, user_id):
     return {"id": r["id"], "from_user_id": r["from_user_id"], "to_user_id": r["to_user_id"],
             "text": r["text"] or "", "photo_url": r["photo_url"], "reply_to": r["reply_to"],
+            "edited": bool(r["edited"]) if "edited" in r.keys() else False,
             "created_at": r["created_at"], "is_mine": r["from_user_id"] == user_id,
             "is_read": bool(r["is_read"]), "reactions": []}
 
@@ -261,6 +328,17 @@ def send_message(from_id, to_id, text, photo_url=None, reply_to=None):
         db.commit()
         cur = db.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,))
         return _msg_dict(cur.fetchone(), from_id)
+
+
+def edit_message(user_id, message_id, new_text):
+    with _conn() as db:
+        cur = db.execute("SELECT from_user_id FROM messages WHERE id = ?", (message_id,))
+        row = cur.fetchone()
+        if not row or row["from_user_id"] != user_id:
+            return None
+        db.execute("UPDATE messages SET text = ?, edited = 1 WHERE id = ?", (new_text, message_id))
+        db.commit()
+        return {"id": message_id, "text": new_text, "edited": True}
 
 
 def toggle_reaction(user_id, message_id, emoji):
@@ -339,6 +417,33 @@ def get_total_unread(user_id):
         return cur.fetchone()[0]
 
 
+def set_typing(user_id, other_id):
+    with _conn() as db:
+        db.execute("""
+            INSERT INTO typing (user_id, other_id, updated_at) VALUES (?,?,CURRENT_TIMESTAMP)
+            ON CONFLICT(user_id, other_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP
+        """, (user_id, other_id))
+        db.commit()
+
+
+def is_typing(user_id, other_id):
+    """other_id печатает user_id?"""
+    with _conn() as db:
+        cur = db.execute("""
+            SELECT updated_at FROM typing WHERE user_id = ? AND other_id = ?
+        """, (other_id, user_id))
+        r = cur.fetchone()
+        if not r:
+            return False
+        row_time = r["updated_at"]
+        if isinstance(row_time, str):
+            cur = db.execute("SELECT (julianday('now') - julianday(?)) * 86400 AS diff", (row_time,))
+            diff = cur.fetchone()["diff"]
+        else:
+            diff = 0
+        return diff is not None and diff < 6
+
+
 async def notify(tg_id, text, chat_with=None):
     if not tg_id:
         return
@@ -371,6 +476,7 @@ async def current_user(request):
                               u.get("last_name", ""), u.get("photo_url", ""))
 
 
+# ============ API ============
 async def api_me(request):
     user = await current_user(request)
     if not user:
@@ -388,11 +494,44 @@ async def api_update_bio(request):
     return jr({"ok": True})
 
 
+async def api_set_chat_color(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    data = await request.json()
+    color = (data.get("color") or "").strip()
+    update_chat_color(user["id"], color)
+    return jr({"ok": True, "color": color})
+
+
 async def api_dialogs(request):
     user = await current_user(request)
     if not user:
         return jr({"error": "unauthorized"}, 401)
-    return jr({"dialogs": get_dialogs(user["id"])})
+    include_archived = request.query.get("archived") == "1"
+    return jr({"dialogs": get_dialogs(user["id"], include_archived)})
+
+
+async def api_pin_dialog(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    try:
+        other_id = int(request.match_info["user_id"])
+    except (KeyError, ValueError):
+        return jr({"error": "bad user id"}, 400)
+    return jr(toggle_pin(user["id"], other_id))
+
+
+async def api_archive_dialog(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    try:
+        other_id = int(request.match_info["user_id"])
+    except (KeyError, ValueError):
+        return jr({"error": "bad user id"}, 400)
+    return jr(toggle_archive(user["id"], other_id))
 
 
 async def api_messages(request):
@@ -485,6 +624,24 @@ async def api_delete_message(request):
     return jr({"error": "not found or not yours"}, 403)
 
 
+async def api_edit_message(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    try:
+        msg_id = int(request.match_info["message_id"])
+    except (KeyError, ValueError):
+        return jr({"error": "bad message id"}, 400)
+    data = await request.json()
+    text = (data.get("text") or "").strip()
+    if not text or len(text) > 2000:
+        return jr({"error": "text must be 1..2000 chars"}, 400)
+    result = edit_message(user["id"], msg_id, text)
+    if not result:
+        return jr({"error": "not found or not yours"}, 403)
+    return jr(result)
+
+
 async def api_react(request):
     user = await current_user(request)
     if not user:
@@ -496,6 +653,29 @@ async def api_react(request):
     data = await request.json()
     emoji = (data.get("emoji") or "❤️").strip()[:4]
     return jr(toggle_reaction(user["id"], msg_id, emoji))
+
+
+async def api_typing(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    try:
+        other_id = int(request.match_info["user_id"])
+    except (KeyError, ValueError):
+        return jr({"error": "bad user id"}, 400)
+    set_typing(user["id"], other_id)
+    return jr({"ok": True})
+
+
+async def api_is_typing(request):
+    user = await current_user(request)
+    if not user:
+        return jr({"error": "unauthorized"}, 401)
+    try:
+        other_id = int(request.match_info["user_id"])
+    except (KeyError, ValueError):
+        return jr({"error": "bad user id"}, 400)
+    return jr({"typing": is_typing(user["id"], other_id)})
 
 
 async def api_search_messages(request):
@@ -626,14 +806,20 @@ def create_app():
 
     app.router.add_get("/api/me", api_me)
     app.router.add_post("/api/me/bio", api_update_bio)
+    app.router.add_post("/api/me/chat-color", api_set_chat_color)
     app.router.add_get("/api/dialogs", api_dialogs)
+    app.router.add_post("/api/dialogs/{user_id}/pin", api_pin_dialog)
+    app.router.add_post("/api/dialogs/{user_id}/archive", api_archive_dialog)
     app.router.add_get("/api/messages/{user_id}", api_messages)
     app.router.add_post("/api/messages/{user_id}", api_send_message)
     app.router.add_get("/api/messages/{user_id}/new", api_new_messages)
     app.router.add_get("/api/messages/{user_id}/statuses", api_message_statuses)
     app.router.add_post("/api/messages/{user_id}/read", api_mark_read)
     app.router.add_delete("/api/messages/{message_id}", api_delete_message)
+    app.router.add_patch("/api/messages/{message_id}", api_edit_message)
     app.router.add_post("/api/messages/{message_id}/react", api_react)
+    app.router.add_post("/api/typing/{user_id}", api_typing)
+    app.router.add_get("/api/typing/{user_id}", api_is_typing)
     app.router.add_get("/api/search-messages", api_search_messages)
     app.router.add_post("/api/upload", api_upload_photo)
     app.router.add_get("/api/users", api_users)
