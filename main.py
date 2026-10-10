@@ -3,9 +3,9 @@ import hmac
 import json
 import logging
 import os
+import sqlite3
 from urllib.parse import parse_qsl
 
-import aiosqlite
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -39,6 +39,7 @@ dp = Dispatcher()
 
 # ============ AUTH ============
 def verify_init_data(init_data: str, bot_token: str) -> dict | None:
+    """Проверяет подпись initData от Telegram. Возвращает dict или None."""
     if not init_data:
         return None
     try:
@@ -56,10 +57,16 @@ def verify_init_data(init_data: str, bot_token: str) -> dict | None:
     return parsed
 
 
-# ============ DB ============
-async def init_db():
-    async with aiosqlite.connect(DB_PATH) as db:
-        await db.executescript("""
+# ============ DB (синхронный sqlite3 — встроен в Python) ============
+def _conn():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db():
+    with _conn() as db:
+        db.executescript("""
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             tg_id INTEGER UNIQUE NOT NULL,
@@ -81,40 +88,36 @@ async def init_db():
             PRIMARY KEY (user_id, post_id)
         );
         """)
-        await db.commit()
 
 
-async def get_or_create_user(tg_id, username, first_name, last_name, photo_url):
-    async with aiosqlite.connect(DB_PATH) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM users WHERE tg_id = ?", (tg_id,))
-        row = await cur.fetchone()
+def get_or_create_user(tg_id, username, first_name, last_name, photo_url):
+    with _conn() as db:
+        cur = db.execute("SELECT * FROM users WHERE tg_id = ?", (tg_id,))
+        row = cur.fetchone()
         if row:
             return dict(row)
-        cur = await db.execute(
+        cur = db.execute(
             "INSERT INTO users (tg_id, username, first_name, last_name, photo_url) VALUES (?,?,?,?,?)",
             (tg_id, username, first_name, last_name, photo_url),
         )
-        await db.commit()
-        cur = await db.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,))
-        return dict(await cur.fetchone())
+        db.commit()
+        cur = db.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,))
+        return dict(cur.fetchone())
 
 
-async def create_post(user_id, text):
-    async with aiosqlite.connect(DB_PATH) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute(
+def create_post(user_id, text):
+    with _conn() as db:
+        cur = db.execute(
             "INSERT INTO posts (user_id, text) VALUES (?, ?)", (user_id, text)
         )
-        await db.commit()
-        cur = await db.execute("SELECT * FROM posts WHERE id = ?", (cur.lastrowid,))
-        return dict(await cur.fetchone())
+        db.commit()
+        cur = db.execute("SELECT * FROM posts WHERE id = ?", (cur.lastrowid,))
+        return dict(cur.fetchone())
 
 
-async def get_feed(limit=50, offset=0, current_user_id=0):
-    async with aiosqlite.connect(DB_PATH) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("""
+def get_feed(limit=50, offset=0, current_user_id=0):
+    with _conn() as db:
+        cur = db.execute("""
             SELECT p.id, p.text, p.created_at,
                    u.id as user_id, u.tg_id, u.username, u.first_name, u.last_name, u.photo_url,
                    (SELECT COUNT(*) FROM likes WHERE post_id = p.id) AS likes_count,
@@ -122,51 +125,51 @@ async def get_feed(limit=50, offset=0, current_user_id=0):
             FROM posts p JOIN users u ON u.id = p.user_id
             ORDER BY p.created_at DESC LIMIT ? OFFSET ?
         """, (current_user_id, limit, offset))
-        return [dict(r) for r in await cur.fetchall()]
+        return [dict(r) for r in cur.fetchall()]
 
 
-async def get_user_posts(user_id):
-    async with aiosqlite.connect(DB_PATH) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("""
+def get_user_posts(user_id):
+    with _conn() as db:
+        cur = db.execute("""
             SELECT p.id, p.text, p.created_at,
                    (SELECT COUNT(*) FROM likes WHERE post_id = p.id) AS likes_count
             FROM posts p WHERE p.user_id = ?
             ORDER BY p.created_at DESC
         """, (user_id,))
-        return [dict(r) for r in await cur.fetchall()]
+        return [dict(r) for r in cur.fetchall()]
 
 
-async def toggle_like(user_id, post_id):
-    async with aiosqlite.connect(DB_PATH) as db:
-        cur = await db.execute(
+def toggle_like(user_id, post_id):
+    with _conn() as db:
+        cur = db.execute(
             "SELECT 1 FROM likes WHERE user_id = ? AND post_id = ?",
             (user_id, post_id),
         )
-        exists = await cur.fetchone()
+        exists = cur.fetchone()
         if exists:
-            await db.execute(
+            db.execute(
                 "DELETE FROM likes WHERE user_id = ? AND post_id = ?",
                 (user_id, post_id),
             )
             liked = False
         else:
-            await db.execute(
+            db.execute(
                 "INSERT INTO likes (user_id, post_id) VALUES (?, ?)",
                 (user_id, post_id),
             )
             liked = True
-        await db.commit()
-        cur = await db.execute(
-            "SELECT COUNT(*) FROM likes WHERE post_id = ?", (post_id,)
-        )
-        count = (await cur.fetchone())[0]
+        db.commit()
+        cur = db.execute("SELECT COUNT(*) FROM likes WHERE post_id = ?", (post_id,))
+        count = cur.fetchone()[0]
         return {"liked": liked, "count": count}
 
 
 # ============ API HELPERS ============
 def jr(data, status=200):
-    return web.json_response(data, status=status, dumps=lambda x: json.dumps(x, ensure_ascii=False))
+    return web.json_response(
+        data, status=status,
+        dumps=lambda x: json.dumps(x, ensure_ascii=False),
+    )
 
 
 async def current_user(request):
@@ -178,7 +181,7 @@ async def current_user(request):
     if not user_json:
         return None
     u = json.loads(user_json)
-    return await get_or_create_user(
+    return get_or_create_user(
         u["id"], u.get("username", ""), u.get("first_name", ""),
         u.get("last_name", ""), u.get("photo_url", ""),
     )
@@ -196,7 +199,7 @@ async def api_feed(request):
     user = await current_user(request)
     if not user:
         return jr({"error": "unauthorized"}, 401)
-    return jr({"posts": await get_feed(current_user_id=user["id"])})
+    return jr({"posts": get_feed(current_user_id=user["id"])})
 
 
 async def api_create_post(request):
@@ -207,7 +210,7 @@ async def api_create_post(request):
     text = (data.get("text") or "").strip()
     if not text or len(text) > 1000:
         return jr({"error": "text must be 1..1000 chars"}, 400)
-    return jr({"post": await create_post(user["id"], text)})
+    return jr({"post": create_post(user["id"], text)})
 
 
 async def api_like(request):
@@ -218,14 +221,14 @@ async def api_like(request):
         post_id = int(request.match_info["post_id"])
     except (KeyError, ValueError):
         return jr({"error": "bad post id"}, 400)
-    return jr(await toggle_like(user["id"], post_id))
+    return jr(toggle_like(user["id"], post_id))
 
 
 async def api_my_posts(request):
     user = await current_user(request)
     if not user:
         return jr({"error": "unauthorized"}, 401)
-    return jr({"posts": await get_user_posts(user["id"])})
+    return jr({"posts": get_user_posts(user["id"])})
 
 
 # ============ BOT ============
@@ -267,7 +270,7 @@ async def cmd_about(msg: Message):
 
 # ============ WEBHOOK / APP ============
 async def on_startup(app):
-    await init_db()
+    init_db()
     logging.info("🗄️ БД инициализирована")
 
     if not WEBAPP_URL:
