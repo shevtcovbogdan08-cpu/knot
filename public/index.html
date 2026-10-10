@@ -1,175 +1,350 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>⚡️ Knot</title>
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>⚡️ Knot</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
 
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: var(--tg-theme-bg-color, #ffffff);
-      color: var(--tg-theme-text-color, #000000);
-      padding: 20px;
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--tg-theme-bg-color, #ffffff);
+    color: var(--tg-theme-text-color, #000000);
+    padding: 12px 12px 90px;
+    min-height: 100vh;
+  }
 
-    .header {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--tg-theme-hint-color, #e0e0e0);
-    }
+  .header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 4px 14px;
+    border-bottom: 1px solid var(--tg-theme-hint-color, #e5e5e5);
+    margin-bottom: 14px;
+  }
+  .header .logo { font-size: 24px; }
+  .header .title { font-size: 20px; font-weight: 700; }
 
-    .logo {
-      font-size: 32px;
-      line-height: 1;
-    }
+  .post {
+    background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+    border-radius: 14px;
+    padding: 14px;
+    margin-bottom: 10px;
+  }
+  .post-head {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+  .avatar {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background: var(--tg-theme-button-color, #2481cc);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 600;
+    font-size: 15px;
+    flex-shrink: 0;
+    object-fit: cover;
+  }
+  .post-name { font-weight: 600; font-size: 14px; }
+  .post-time { font-size: 12px; color: var(--tg-theme-hint-color, #888); }
+  .post-text {
+    font-size: 15px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+  .post-actions {
+    display: flex;
+    gap: 16px;
+    margin-top: 10px;
+  }
+  .like-btn {
+    background: none;
+    border: none;
+    padding: 4px 0;
+    font-size: 14px;
+    cursor: pointer;
+    color: var(--tg-theme-hint-color, #888);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .like-btn.liked { color: #e91e63; }
 
-    .title {
-      font-size: 24px;
-      font-weight: 700;
-    }
+  .composer {
+    background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+    border-radius: 14px;
+    padding: 14px;
+    margin-bottom: 16px;
+  }
+  textarea {
+    width: 100%;
+    min-height: 70px;
+    resize: vertical;
+    background: var(--tg-theme-bg-color, #ffffff);
+    color: var(--tg-theme-text-color, #000000);
+    border: 1px solid var(--tg-theme-hint-color, #dddddd);
+    border-radius: 10px;
+    padding: 10px;
+    font-family: inherit;
+    font-size: 15px;
+  }
+  button.primary {
+    width: 100%;
+    padding: 12px;
+    margin-top: 10px;
+    background: var(--tg-theme-button-color, #2481cc);
+    color: var(--tg-theme-button-text-color, #ffffff);
+    border: none;
+    border-radius: 10px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button.primary:disabled { opacity: 0.5; }
 
-    .subtitle {
-      font-size: 13px;
-      color: var(--tg-theme-hint-color, #888);
-      margin-top: 2px;
-    }
+  .tabs {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: var(--tg-theme-bg-color, #ffffff);
+    border-top: 1px solid var(--tg-theme-hint-color, #e5e5e5);
+    display: flex;
+    justify-content: space-around;
+    padding: 8px 0 10px;
+  }
+  .tab {
+    background: none;
+    border: none;
+    color: var(--tg-theme-hint-color, #888888);
+    font-size: 11px;
+    padding: 4px 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    cursor: pointer;
+  }
+  .tab.active { color: var(--tg-theme-button-color, #2481cc); }
+  .tab .icon { font-size: 20px; }
 
-    .card {
-      background: var(--tg-theme-secondary-bg-color, #f5f5f5);
-      border-radius: 14px;
-      padding: 16px;
-    }
-
-    .card h3 {
-      font-size: 15px;
-      margin-bottom: 8px;
-      font-weight: 600;
-    }
-
-    .card p {
-      font-size: 14px;
-      line-height: 1.5;
-      color: var(--tg-theme-hint-color, #666);
-    }
-
-    button {
-      width: 100%;
-      padding: 16px;
-      font-size: 16px;
-      font-weight: 600;
-      border: none;
-      border-radius: 12px;
-      background: var(--tg-theme-button-color, #2481cc);
-      color: var(--tg-theme-button-text-color, #ffffff);
-      cursor: pointer;
-      transition: opacity 0.15s;
-    }
-
-    button:active { opacity: 0.7; }
-
-    .secondary {
-      background: transparent;
-      color: var(--tg-theme-link-color, #2481cc);
-      border: 1px solid var(--tg-theme-hint-color, #ccc);
-    }
-
-    .status {
-      font-size: 13px;
-      text-align: center;
-      color: var(--tg-theme-hint-color, #888);
-      margin-top: 8px;
-      min-height: 18px;
-    }
-
-    .spacer { flex: 1; }
-  </style>
+  .empty {
+    text-align: center;
+    color: var(--tg-theme-hint-color, #888888);
+    padding: 40px 20px;
+    font-size: 14px;
+  }
+  .loading {
+    text-align: center;
+    padding: 20px;
+    color: var(--tg-theme-hint-color, #888888);
+  }
+</style>
 </head>
 <body>
 
-  <div class="header">
-    <div class="logo">⚡️</div>
-    <div>
-      <div class="title">Knot</div>
-      <div class="subtitle">Tie your world together</div>
+<div class="header">
+  <div class="logo">⚡️</div>
+  <div class="title">Knot</div>
+</div>
+
+<div id="view"></div>
+
+<div class="tabs">
+  <button class="tab active" data-view="feed"><span class="icon">🏠</span>Лента</button>
+  <button class="tab" data-view="create"><span class="icon">✏️</span>Пост</button>
+  <button class="tab" data-view="profile"><span class="icon">👤</span>Профиль</button>
+</div>
+
+<script>
+const tg = window.Telegram.WebApp;
+tg.ready();
+tg.expand();
+tg.setHeaderColor('secondary_bg_color');
+
+const INIT_DATA = tg.initData;
+
+// ===== API =====
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: {
+      'X-Init-Data': INIT_DATA,
+      'Content-Type': 'application/json',
+      ...(opts.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+// ===== UI utils =====
+function escapeHtml(s) {
+  return (s || '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[c]));
+}
+
+function timeAgo(iso) {
+  const d = new Date(iso + 'Z');
+  const diff = (Date.now() - d.getTime()) / 1000;
+  if (diff < 60) return 'только что';
+  if (diff < 3600) return Math.floor(diff / 60) + ' мин';
+  if (diff < 86400) return Math.floor(diff / 3600) + ' ч';
+  return Math.floor(diff / 86400) + ' д';
+}
+
+function avatarHtml(user) {
+  if (user.photo_url) {
+    return `<img class="avatar" src="${user.photo_url}" alt="">`;
+  }
+  const letter = (user.first_name || '?')[0].toUpperCase();
+  return `<div class="avatar">${letter}</div>`;
+}
+
+// ===== Views =====
+async function renderFeed() {
+  const view = document.getElementById('view');
+  view.innerHTML = '<div class="loading">Загрузка…</div>';
+  try {
+    const { posts } = await api('/api/feed');
+    if (!posts.length) {
+      view.innerHTML = '<div class="empty">Пока пусто.<br>Стань первым — нажми ✏️ внизу.</div>';
+      return;
+    }
+    view.innerHTML = posts.map(p => `
+      <div class="post" data-post-id="${p.id}">
+        <div class="post-head">
+          ${avatarHtml(p)}
+          <div>
+            <div class="post-name">${escapeHtml(p.first_name)} ${escapeHtml(p.last_name || '')}</div>
+            <div class="post-time">${timeAgo(p.created_at)}</div>
+          </div>
+        </div>
+        <div class="post-text">${escapeHtml(p.text)}</div>
+        <div class="post-actions">
+          <button class="like-btn ${p.liked_by_me ? 'liked' : ''}" onclick="likePost(${p.id}, this)">
+            ${p.liked_by_me ? '❤️' : '🤍'} <span>${p.likes_count}</span>
+          </button>
+        </div>
+      </div>
+    `).join('');
+  } catch (e) {
+    view.innerHTML = `<div class="empty">Ошибка: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function renderCreate() {
+  document.getElementById('view').innerHTML = `
+    <div class="composer">
+      <textarea id="post-text" placeholder="Что нового?" maxlength="1000"></textarea>
+      <button class="primary" id="publish">Опубликовать</button>
     </div>
-  </div>
-
-  <div class="card">
-    <h3 id="hello">Привет!</h3>
-    <p>Это твоя соцсеть в Telegram. Скоро здесь появятся лента, посты и подписки.</p>
-  </div>
-
-  <div class="card">
-    <h3>📊 Статус</h3>
-    <p id="user-info">Загрузка данных…</p>
-  </div>
-
-  <div class="spacer"></div>
-
-  <button onclick="pingBot()">📩 Отправить данные боту</button>
-  <button class="secondary" onclick="closeApp()">Закрыть</button>
-
-  <div class="status" id="status"></div>
-
-  <script>
-    const tg = window.Telegram.WebApp;
-    tg.ready();
-    tg.expand();
-
-    const user = tg.initDataUnsafe.user || {};
-
-    // Приветствие
-    document.getElementById('hello').textContent =
-      'Привет, ' + (user.first_name || 'гость') + '! 👋';
-
-    // Инфо о юзере
-    document.getElementById('user-info').innerHTML = `
-      <b>ID:</b> ${user.id || '—'}<br>
-      <b>Имя:</b> ${user.first_name || '—'} ${user.last_name || ''}<br>
-      <b>Username:</b> ${user.username ? '@' + user.username : '—'}<br>
-      <b>Язык:</b> ${user.language_code || '—'}<br>
-      <b>Платформа:</b> ${tg.platform}<br>
-      <b>Тема:</b> ${tg.colorScheme}
-    `;
-
-    // Настройка цвета шапки под тему
-    tg.setHeaderColor('secondary_bg_color');
-
-    function pingBot() {
-      const payload = {
-        action: 'ping',
-        user_id: user.id,
-        name: user.first_name,
-        ts: Date.now()
-      };
-      tg.sendData(JSON.stringify(payload));
-      showStatus('✅ Данные отправлены боту');
-      setTimeout(() => tg.close(), 400);
-    }
-
-    function closeApp() {
-      tg.close();
-    }
-
-    function showStatus(text) {
-      document.getElementById('status').textContent = text;
-    }
-
-    // Haptic feedback при нажатиях
-    document.querySelectorAll('button').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+  `;
+  document.getElementById('publish').onclick = async () => {
+    const text = document.getElementById('post-text').value.trim();
+    if (!text) return;
+    const btn = document.getElementById('publish');
+    btn.disabled = true;
+    btn.textContent = 'Публикуем…';
+    try {
+      await api('/api/posts', {
+        method: 'POST',
+        body: JSON.stringify({ text })
       });
-    });
-  </script>
+      tg.HapticFeedback?.notificationOccurred('success');
+      switchTab('feed');
+    } catch (e) {
+      alert('Ошибка: ' + e.message);
+      btn.disabled = false;
+      btn.textContent = 'Опубликовать';
+    }
+  };
+}
+
+async function renderProfile() {
+  const view = document.getElementById('view');
+  view.innerHTML = '<div class="loading">Загрузка…</div>';
+  try {
+    const [{ user }, { posts }] = await Promise.all([
+      api('/api/me'),
+      api('/api/my-posts'),
+    ]);
+    view.innerHTML = `
+      <div class="composer" style="display:flex;gap:12px;align-items:center">
+        ${avatarHtml(user)}
+        <div>
+          <div style="font-weight:700;font-size:16px">
+            ${escapeHtml(user.first_name)} ${escapeHtml(user.last_name || '')}
+          </div>
+          <div style="color:var(--tg-theme-hint-color);font-size:13px">
+            ${user.username ? '@' + escapeHtml(user.username) : 'без username'}
+          </div>
+        </div>
+      </div>
+      <div style="font-weight:600;margin:14px 4px 8px">Мои посты (${posts.length})</div>
+      ${posts.length ? posts.map(p => `
+        <div class="post">
+          <div class="post-time" style="margin-bottom:6px">${timeAgo(p.created_at)}</div>
+          <div class="post-text">${escapeHtml(p.text)}</div>
+          <div class="post-actions">
+            <span class="like-btn liked" style="cursor:default">❤️ ${p.likes_count}</span>
+          </div>
+        </div>
+      `).join('') : '<div class="empty">У тебя пока нет постов</div>'}
+    `;
+  } catch (e) {
+    view.innerHTML = `<div class="empty">Ошибка: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function likePost(postId, btn) {
+  try {
+    const { liked, count } = await api(`/api/posts/${postId}/like`, { method: 'POST' });
+    btn.classList.toggle('liked', liked);
+    btn.innerHTML = `${liked ? '❤️' : '🤍'} <span>${count}</span>`;
+    tg.HapticFeedback?.impactOccurred('light');
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+// ===== Tabs =====
+const renderers = {
+  feed: renderFeed,
+  create: renderCreate,
+  profile: renderProfile,
+};
+
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach(t => {
+    t.classList.toggle('active', t.dataset.view === name);
+  });
+  renderers[name]();
+}
+
+document.querySelectorAll('.tab').forEach(t => {
+  t.onclick = () => switchTab(t.dataset.view);
+});
+
+// ===== Init =====
+switchTab('feed');
+</script>
 </body>
 </html>
