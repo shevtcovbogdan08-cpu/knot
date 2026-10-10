@@ -34,8 +34,9 @@
   @keyframes sk { 0%{background-position:200% 0} 100%{background-position:-200% 0} }
   @keyframes pop { from { transform: scale(0.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }
   .row { display: flex; gap: 12px; align-items: center; padding: 12px; border-radius: 12px;
-    cursor: pointer; margin-bottom: 4px; transition: background 0.15s; animation: fadeIn 0.2s ease-out; }
+    cursor: pointer; margin-bottom: 4px; transition: background 0.15s; animation: fadeIn 0.2s ease-out; position: relative; }
   .row:active { background: var(--tg-theme-secondary-bg-color, #f5f5f5); }
+  .row.pinned { background: rgba(36,129,204,0.07); }
   .avatar { width: 50px; height: 50px; border-radius: 50%; background: var(--tg-theme-button-color, #2481cc);
     color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 18px;
     flex-shrink: 0; object-fit: cover; background-size: cover; background-position: center; }
@@ -44,6 +45,7 @@
   .row-name { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis;
     white-space: nowrap; display: flex; align-items: center; gap: 4px; }
   .verified { color: #1da1f2; font-size: 13px; }
+  .pin-icon { font-size: 12px; opacity: 0.6; }
   .row-time { font-size: 11px; color: var(--tg-theme-hint-color, #888); flex-shrink: 0; }
   .row-bottom { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .row-last { font-size: 13px; color: var(--tg-theme-hint-color, #888); overflow: hidden;
@@ -63,7 +65,7 @@
     gap: 4px; -webkit-overflow-scrolling: touch; }
   .msg { max-width: 80%; padding: 8px 12px; border-radius: 16px; font-size: 15px; line-height: 1.4;
     word-wrap: break-word; white-space: pre-wrap; margin-bottom: 2px; position: relative; animation: fadeIn 0.2s ease-out; }
-  .msg.mine { align-self: flex-end; background: var(--tg-theme-button-color, #2481cc);
+  .msg.mine { align-self: flex-end; background: var(--my-bubble, var(--tg-theme-button-color, #2481cc));
     color: var(--tg-theme-button-text-color, #fff); border-bottom-right-radius: 4px; }
   .msg.theirs { align-self: flex-start; background: var(--tg-theme-secondary-bg-color, #f0f0f0);
     color: var(--tg-theme-text-color, #000); border-bottom-left-radius: 4px; }
@@ -72,6 +74,7 @@
   .msg.mine .msg-time { color: rgba(255,255,255,0.9); }
   .msg-status { font-size: 10px; margin-left: 4px; }
   .msg-status.read { color: #4fc3f7; }
+  .msg-edited { font-size: 10px; opacity: 0.7; margin-right: 4px; }
   .msg-photo { max-width: 100%; border-radius: 12px; display: block; margin-bottom: 4px; }
   .msg-reply-to { font-size: 12px; opacity: 0.8; border-left: 2px solid currentColor;
     padding-left: 6px; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis;
@@ -179,6 +182,31 @@
     border-radius: 50%; margin-right: 4px; vertical-align: middle; }
   .chat-status { font-size: 12px; color: var(--tg-theme-hint-color, #888); margin-top: 1px; }
   .chat-status.online { color: #4caf50; font-weight: 500; }
+  .chat-status.typing { color: var(--tg-theme-button-color, #2481cc); font-style: italic; }
+  .emoji-panel { background: var(--tg-theme-bg-color, #fff); border-top: 1px solid var(--tg-theme-hint-color, #e5e5e5);
+    padding: 8px 4px; display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; flex-shrink: 0;
+    max-height: 180px; overflow-y: auto; animation: fadeIn 0.15s; }
+  .emoji-panel button { background: none; border: none; font-size: 24px;
+    padding: 6px 0; cursor: pointer; border-radius: 8px;
+    transition: transform 0.1s, background 0.1s; }
+  .emoji-panel button:active { transform: scale(1.3); background: var(--tg-theme-secondary-bg-color, #f0f0f0); }
+  .color-picker { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+  .color-swatch { width: 40px; height: 40px; border-radius: 50%; cursor: pointer;
+    border: 3px solid transparent; transition: transform 0.15s; position: relative; }
+  .color-swatch:active { transform: scale(0.9); }
+  .color-swatch.active { border-color: var(--tg-theme-text-color, #000); }
+  .color-swatch.active::after { content: '✓'; position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 700; text-shadow: 0 0 3px rgba(0,0,0,0.5); }
+  .chat-menu { position: fixed; background: var(--tg-theme-bg-color, #fff); border-radius: 14px;
+    padding: 6px; box-shadow: 0 4px 24px rgba(0,0,0,0.22); z-index: 300; min-width: 200px;
+    animation: pop 0.15s ease-out; }
+  .chat-menu button { display: flex; align-items: center; gap: 12px; width: 100%;
+    padding: 12px 16px; background: none; border: none;
+    color: var(--tg-theme-text-color, #000); font-size: 15px; cursor: pointer;
+    border-radius: 10px; font-family: inherit; text-align: left; }
+  .chat-menu button:active { background: var(--tg-theme-secondary-bg-color, #f5f5f5); }
+  .chat-menu .icon { font-size: 18px; }
 </style>
 </head>
 <body>
@@ -205,6 +233,9 @@ if (!INIT_DATA) {
   document.body.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center;font-family:-apple-system,sans-serif;background:#fff;color:#000;"><div><div style="font-size:72px;margin-bottom:20px;">💬</div><h2 style="margin-bottom:12px;font-size:24px;">Knot</h2><p style="color:#888;font-size:15px;line-height:1.6;max-width:280px;">Это приложение работает только внутри Telegram.<br><br>Открой бота <b>@KnotAppBot</b><br>и нажми <b>«💬 Открыть Knot»</b></p></div></div>`;
   throw new Error('no tg');
 }
+
+const EMOJIS = ['😀','😃','😄','😁','😆','😅','😂','🤣','😊','😇','🙂','🙃','😉','😌','😍','🥰','😘','😗','😙','😚','😋','😛','😝','😜','🤪','🤨','🧐','🤓','😎','🤩','🥳','😏','😒','😞','😔','😟','😕','🙁','😣','😖','😫','😩','🥺','😢','😭','😤','😠','😡','🤬','🤯','😳','🥵','🥶','😱','😨','😰','😥','😓','🤗','🤔','🤭','🤫','🤥','😶','😐','😑','😬','🙄','😯','😦','😧','😮','😲','🥱','😴','🤤','😪','😵','🤐','🥴','🤢','🤮','🤧','😷','🤒','🤕','🤑','🤠','😈','👿','👹','👺','🤡','💩','👻','💀','☠️','👽','👾','🤖','🎃','❤️','🧡','💛','💚','💙','💜','🖤','🤍','🤎','💔','❣️','💕','💞','💓','💗','💖','💘','💝','👍','👎','👌','✌️','🤞','🤟','🤘','🤙','👈','👉','👆','👇','☝️','✋','🤚','🖐','🖖','👋','🤝','🙏','💪','🦾','🔥','⭐','✨','🎉','🎊'];
+
 const view = () => document.getElementById('view');
 const header = () => document.getElementById('header');
 const tabs = () => document.getElementById('tabs');
@@ -279,18 +310,28 @@ function setTabsVisible(v) { tabs().style.display = v ? 'flex' : 'none'; }
 function skeletonRows(n = 6) {
   return Array(n).fill(0).map(() => `<div class="skel-row"><div class="skel skel-circle"></div><div style="flex:1"><div class="skel skel-line" style="width:50%;margin-bottom:6px"></div><div class="skel skel-line" style="width:75%;height:10px"></div></div></div>`).join('');
 }
+function applyBubbleColor(color) {
+  if (color) document.documentElement.style.setProperty('--my-bubble', color);
+  else document.documentElement.style.removeProperty('--my-bubble');
+}
 
 let meUser = null, currentChat = null, currentChatUser = null;
 let pollTimer = null, replyToId = null, pendingPhotoUrl = null;
+let typingTimer = null, typingSent = 0;
+let showArchived = false;
+let isTypingOther = false;
 
+// ===== CHATS =====
 async function renderChats() {
   setHeader(false); setTabsVisible(true);
   view().classList.remove('no-padding');
   view().innerHTML = skeletonRows(6);
   try {
-    const { dialogs } = await api('/api/dialogs');
+    const q = showArchived ? '?archived=1' : '';
+    const { dialogs } = await api('/api/dialogs' + q);
     if (!dialogs.length) {
-      view().innerHTML = `<div class="empty"><div class="big">💬</div>Пока нет чатов.<br>Открой таб <b>Люди</b> и напиши кому-нибудь.</div>`;
+      view().innerHTML = `<div class="empty"><div class="big">${showArchived ? '📁' : '💬'}</div>${showArchived ? 'Архив пуст' : 'Пока нет чатов.<br>Открой таб <b>Люди</b> и напиши кому-нибудь.'}</div>`;
+      renderArchiveButton();
       return;
     }
     view().innerHTML = dialogs.map(d => {
@@ -301,11 +342,76 @@ async function renderChats() {
       const verified = u.is_verified ? '<span class="verified">✓</span>' : '';
       const onlineCls = isOnline(u.last_seen) ? 'online' : '';
       const statusHtml = isOnline(u.last_seen) ? '<span class="online-dot"></span>онлайн' : lastSeenText(u.last_seen);
-      return `<div class="row" onclick="openChat(${u.id})">${avatarHtml(u)}<div class="row-body"><div class="row-top"><div class="row-name">${esc(u.first_name)} ${esc(u.last_name || '')}${verified}</div><div class="row-time">${timeShort(d.last_at)}</div></div><div class="row-bottom"><div class="row-last">${preview}</div>${d.unread ? `<div class="row-badge">${d.unread}</div>` : ''}</div><div class="chat-status ${onlineCls}">${statusHtml}</div></div></div>`;
+      const pinIcon = d.pinned ? '<span class="pin-icon">📌</span>' : '';
+      return `<div class="row ${d.pinned ? 'pinned' : ''}" data-chat-id="${u.id}" onclick="openChat(${u.id})">${avatarHtml(u)}<div class="row-body"><div class="row-top"><div class="row-name">${pinIcon}${esc(u.first_name)} ${esc(u.last_name || '')}${verified}</div><div class="row-time">${timeShort(d.last_at)}</div></div><div class="row-bottom"><div class="row-last">${preview}</div>${d.unread ? `<div class="row-badge">${d.unread}</div>` : ''}</div><div class="chat-status ${onlineCls}">${statusHtml}</div></div></div>`;
     }).join('');
+    attachChatLongPress();
+    renderArchiveButton();
   } catch (e) { view().innerHTML = `<div class="empty">Ошибка: ${esc(e.message)}</div>`; }
 }
 
+function renderArchiveButton() {
+  const status = document.getElementById('conn-status');
+  if (!status) return;
+  status.innerHTML = `<button class="icon-btn" onclick="toggleArchiveView()" style="font-size:13px">${showArchived ? '← К чатам' : '📁 Архив'}</button>`;
+}
+
+function toggleArchiveView() { showArchived = !showArchived; renderChats(); }
+
+function attachChatLongPress() {
+  document.querySelectorAll('.row[data-chat-id]').forEach(el => {
+    if (el.dataset.lp === '1') return;
+    el.dataset.lp = '1';
+    let timer = null;
+    const onStart = (e) => {
+      timer = setTimeout(() => {
+        tg.HapticFeedback?.impactOccurred('medium');
+        showChatMenu(el, parseInt(el.dataset.chatId));
+      }, 550);
+    };
+    const onEnd = () => clearTimeout(timer);
+    el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchend', onEnd);
+    el.addEventListener('touchmove', onEnd);
+    el.addEventListener('mousedown', onStart);
+    el.addEventListener('mouseup', onEnd);
+    el.addEventListener('mouseleave', onEnd);
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  });
+}
+
+async function showChatMenu(el, chatId) {
+  document.querySelectorAll('.chat-menu').forEach(m => m.remove());
+  const rect = el.getBoundingClientRect();
+  const menu = document.createElement('div');
+  menu.className = 'chat-menu';
+  menu.style.top = Math.min(rect.bottom, window.innerHeight - 250) + 'px';
+  menu.style.right = '12px';
+  const { dialogs } = await api('/api/dialogs');
+  const d = dialogs.find(x => x.user.id === chatId);
+  const isPinned = d && d.pinned;
+  const isArchived = d && d.archived;
+  menu.innerHTML = `
+    <button data-action="pin"><span class="icon">📌</span>${isPinned ? 'Открепить' : 'Закрепить'}</button>
+    <button data-action="archive"><span class="icon">📁</span>${isArchived ? 'Из архива' : 'В архив'}</button>
+    <button data-action="cancel"><span class="icon">✕</span>Отмена</button>
+  `;
+  document.body.appendChild(menu);
+  menu.querySelectorAll('button').forEach(btn => {
+    btn.onclick = async () => {
+      menu.remove();
+      const action = btn.dataset.action;
+      if (action === 'pin') await api(`/api/dialogs/${chatId}/pin`, { method: 'POST' });
+      else if (action === 'archive') await api(`/api/dialogs/${chatId}/archive`, { method: 'POST' });
+      else return;
+      haptic('light');
+      renderChats();
+    };
+  });
+  setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }), 50);
+}
+
+// ===== CHAT =====
 async function openChat(userId) {
   setHeader(true, 'Чат'); setTabsVisible(false);
   view().classList.add('no-padding');
@@ -337,7 +443,7 @@ function renderChatScreen(user, messages) {
     <button class="back" onclick="switchTab('chats')">←</button>
     <div style="flex:1;cursor:pointer" onclick="showProfile(${user.id})">
       <div class="title" style="font-size:16px">${esc(user.first_name)} ${esc(user.last_name || '')}${verified}</div>
-      <div class="chat-status ${onlineCls}">${isOnline(user.last_seen) ? '<span class="online-dot"></span>' : ''}${status}</div>
+      <div class="chat-status ${onlineCls}" id="chat-status-el">${isOnline(user.last_seen) ? '<span class="online-dot"></span>' : ''}${status}</div>
     </div>
     <button class="icon-btn" onclick="toggleChatSearch()" title="Поиск">🔍</button>
   `;
@@ -348,6 +454,7 @@ function renderChatScreen(user, messages) {
       <div id="reply-bar" style="display:none"><span class="preview" id="reply-preview"></span><button class="close" onclick="clearReply()">✕</button></div>
       <div id="photo-preview-bar" style="display:none"><img id="pending-photo-img" alt=""><button onclick="clearPendingPhoto()">✕</button><span style="font-size:12px;color:var(--tg-theme-hint-color)">Фото готово</span></div>
       <div id="input-bar">
+        <button class="round-btn" id="emoji-btn" title="Эмодзи">😀</button>
         <button class="round-btn" id="attach-btn" title="Прикрепить">📎</button>
         <textarea id="msg-input" placeholder="Сообщение…" rows="1"></textarea>
         <button class="round-btn" id="send-btn" disabled>➤</button>
@@ -360,24 +467,27 @@ function renderChatScreen(user, messages) {
     btn.disabled = !input.value.trim() && !pendingPhotoUrl;
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    sendTypingPing();
   });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!btn.disabled) sendMessage(); }
   });
   btn.onclick = sendMessage;
   document.getElementById('attach-btn').onclick = showAttachMenu;
+  document.getElementById('emoji-btn').onclick = toggleEmojiPanel;
   attachMessageHandlers();
   scrollChatToBottom();
 }
 
 function msgHtml(m) {
   const check = m.is_mine ? `<span class="msg-status ${m.is_read ? 'read' : ''}" data-status-for="${m.id}">${m.is_read ? '✓✓' : '✓'}</span>` : '';
+  const edited = m.edited ? '<span class="msg-edited">изм.</span>' : '';
   const photo = m.photo_url ? `<img class="msg-photo" src="${m.photo_url}" alt="">` : '';
   const replyInfo = m.reply_to ? `<div class="msg-reply-to">↩ ${esc(m.reply_to_text || 'сообщение')}</div>` : '';
   const reactions = (m.reactions || []).map(r => `<span class="msg-reaction ${r.mine ? 'mine' : ''}" onclick="quickReact(${m.id}, '${r.emoji}')">${r.emoji}${r.count > 1 ? ' ' + r.count : ''}</span>`).join('');
   const reactionsHtml = reactions ? `<div class="msg-reactions">${reactions}</div>` : '';
   const textHtml = m.text ? `<div class="msg-text">${esc(m.text)}</div>` : '';
-  return `<div class="msg ${m.is_mine ? 'mine' : 'theirs'}" data-msg-id="${m.id}" data-mine="${m.is_mine ? '1' : '0'}">${replyInfo}${photo}${textHtml}${reactionsHtml}<div class="msg-time">${timeMsg(m.created_at)}${check}</div></div>`;
+  return `<div class="msg ${m.is_mine ? 'mine' : 'theirs'}" data-msg-id="${m.id}" data-mine="${m.is_mine ? '1' : '0'}">${replyInfo}${photo}${textHtml}${reactionsHtml}<div class="msg-time">${edited}${timeMsg(m.created_at)}${check}</div></div>`;
 }
 
 function scrollChatToBottom() { const m = document.getElementById('messages'); if (m) m.scrollTop = m.scrollHeight; }
@@ -400,6 +510,16 @@ function appendMessages(msgs) {
   scrollChatToBottom();
 }
 
+// ===== TYPING =====
+function sendTypingPing() {
+  if (!currentChat) return;
+  const now = Date.now();
+  if (now - typingSent < 2000) return;
+  typingSent = now;
+  api(`/api/typing/${currentChat}`, { method: 'POST' }).catch(() => {});
+}
+
+// ===== SEND =====
 async function sendMessage() {
   const input = document.getElementById('msg-input');
   const btn = document.getElementById('send-btn');
@@ -421,6 +541,7 @@ async function sendMessage() {
   input.value = ''; input.style.height = 'auto';
   btn.disabled = true;
   clearReply(); clearPendingPhoto();
+  hideEmojiPanel();
   playSound('sent'); haptic('light');
 
   try {
@@ -435,10 +556,33 @@ async function sendMessage() {
     const box = document.getElementById('messages');
     if (box) box.dataset.lastId = message.id;
     attachMessageHandlers();
-  } catch (e) { if (fakeEl) fakeEl.classList.add('sending'); alert('Ошибка: ' + e.message); }
+  } catch (e) { if (fakeEl) fakeEl.classList.remove('sending'); alert('Ошибка: ' + e.message); }
   input.disabled = false;
   btn.disabled = !input.value.trim() && !pendingPhotoUrl;
   input.focus();
+}
+
+// ===== EMOJI PANEL =====
+function toggleEmojiPanel() {
+  const existing = document.querySelector('.emoji-panel');
+  if (existing) { existing.remove(); return; }
+  const panel = document.createElement('div');
+  panel.className = 'emoji-panel';
+  panel.innerHTML = EMOJIS.map(e => `<button data-e="${e}">${e}</button>`).join('');
+  document.getElementById('chat-wrap').insertBefore(panel, document.getElementById('input-bar'));
+  panel.querySelectorAll('button').forEach(btn => {
+    btn.onclick = () => {
+      const input = document.getElementById('msg-input');
+      input.value += btn.dataset.e;
+      input.dispatchEvent(new Event('input'));
+      input.focus();
+      haptic('light');
+    };
+  });
+}
+
+function hideEmojiPanel() {
+  document.querySelectorAll('.emoji-panel').forEach(p => p.remove());
 }
 
 function showAttachMenu() {
@@ -511,12 +655,12 @@ function showReactPicker(msgEl) {
   const rect = msgEl.getBoundingClientRect();
   const picker = document.createElement('div');
   picker.className = 'react-picker';
-  picker.style.top = (rect.top - 50) + 'px';
-  picker.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 260)) + 'px';
+  picker.style.top = Math.max(8, rect.top - 50) + 'px';
+  picker.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 280)) + 'px';
   const emojis = ['❤️','😂','👍','🔥','😢','👏'];
   picker.innerHTML = emojis.map(e => `<button data-emoji="${e}">${e}</button>`).join('') +
     `<button data-action="reply" style="font-size:16px">↩</button>` +
-    (isMine ? `<button data-action="delete" style="font-size:16px">🗑</button>` : '');
+    (isMine ? `<button data-action="edit" style="font-size:16px">✏️</button><button data-action="delete" style="font-size:16px">🗑</button>` : '');
   document.body.appendChild(picker);
   picker.querySelectorAll('button').forEach(btn => {
     btn.onclick = async (e) => {
@@ -525,6 +669,7 @@ function showReactPicker(msgEl) {
       const emoji = btn.dataset.emoji, action = btn.dataset.action;
       if (emoji) quickReact(id, emoji);
       else if (action === 'reply') startReply(id);
+      else if (action === 'edit') editMessage(id);
       else if (action === 'delete') { if (confirm('Удалить сообщение?')) deleteMessage(id); }
     };
   });
@@ -566,6 +711,28 @@ function clearReply() {
   const bar = document.getElementById('reply-bar'); if (bar) bar.style.display = 'none';
 }
 
+async function editMessage(msgId) {
+  const el = document.querySelector(`.msg[data-msg-id="${msgId}"]`);
+  const oldText = el ? el.querySelector('.msg-text')?.textContent || '' : '';
+  const newText = prompt('Изменить сообщение:', oldText);
+  if (newText === null || newText.trim() === oldText.trim() || !newText.trim()) return;
+  try {
+    await api(`/api/messages/${msgId}`, { method: 'PATCH', body: JSON.stringify({ text: newText.trim() }) });
+    if (el) {
+      const textEl = el.querySelector('.msg-text');
+      if (textEl) textEl.textContent = newText.trim();
+      const timeEl = el.querySelector('.msg-time');
+      if (timeEl && !timeEl.querySelector('.msg-edited')) {
+        const span = document.createElement('span');
+        span.className = 'msg-edited';
+        span.textContent = 'изм.';
+        timeEl.insertBefore(span, timeEl.firstChild);
+      }
+    }
+    haptic('success');
+  } catch (e) { alert('Ошибка: ' + e.message); }
+}
+
 async function deleteMessage(msgId) {
   try {
     await api(`/api/messages/${msgId}`, { method: 'DELETE' });
@@ -594,18 +761,25 @@ async function pollNew() {
       if (isRead) { el.textContent = '✓✓'; el.classList.add('read'); }
       else { el.textContent = '✓'; el.classList.remove('read'); }
     });
-    if (currentChatUser) {
-      try {
-        const { user } = await api(`/api/users/${currentChat}`);
-        currentChatUser = user;
-        const status = lastSeenText(user.last_seen);
+    // typing + online
+    const [{ typing }, { user }] = await Promise.all([
+      api(`/api/typing/${currentChat}`).catch(() => ({ typing: false })),
+      api(`/api/users/${currentChat}`).catch(() => ({ user: null })),
+    ]);
+    currentChatUser = user || currentChatUser;
+    const statusEl = document.getElementById('chat-status-el');
+    if (statusEl) {
+      if (typing) {
+        statusEl.className = 'chat-status typing';
+        statusEl.innerHTML = 'печатает…';
+        isTypingOther = true;
+      } else if (user) {
         const onlineCls = isOnline(user.last_seen) ? 'online' : '';
-        const statusEl = header().querySelector('.chat-status');
-        if (statusEl) {
-          statusEl.className = 'chat-status ' + onlineCls;
-          statusEl.innerHTML = (isOnline(user.last_seen) ? '<span class="online-dot"></span>' : '') + status;
-        }
-      } catch (e) {}
+        const status = lastSeenText(user.last_seen);
+        statusEl.className = 'chat-status ' + onlineCls;
+        statusEl.innerHTML = (isOnline(user.last_seen) ? '<span class="online-dot"></span>' : '') + status;
+        isTypingOther = false;
+      }
     }
   } catch (e) {}
 }
@@ -698,6 +872,8 @@ function renderUsersList(users, query = '') {
   }).join('');
 }
 
+const COLORS = ['', '#2481cc', '#4caf50', '#e91e63', '#9c27b0', '#ff9800', '#607d8b'];
+
 async function renderProfile() {
   setHeader(false); setTabsVisible(true);
   view().classList.remove('no-padding');
@@ -705,6 +881,7 @@ async function renderProfile() {
   try {
     const { user } = await api('/api/me');
     meUser = user;
+    applyBubbleColor(user.chat_color || '');
     const verified = user.is_verified ? '<span class="verified">✓</span>' : '';
     view().innerHTML = `
       <div class="profile-box">
@@ -717,6 +894,12 @@ async function renderProfile() {
         <div style="font-size:13px;color:var(--tg-theme-hint-color);margin-bottom:6px">О себе</div>
         <textarea id="bio-input" maxlength="200" placeholder="Пара слов о себе…">${esc(user.bio || '')}</textarea>
         <button class="btn-primary" id="save-bio">Сохранить</button>
+      </div>
+      <div class="bio-editor">
+        <div style="font-size:13px;color:var(--tg-theme-hint-color);margin-bottom:6px">Цвет моих пузырей</div>
+        <div class="color-picker" id="color-picker">
+          ${COLORS.map(c => `<div class="color-swatch ${(user.chat_color || '') === c ? 'active' : ''}" data-color="${c}" style="background:${c || 'var(--tg-theme-button-color, #2481cc)'}"></div>`).join('')}
+        </div>
       </div>`;
     document.getElementById('save-bio').onclick = async () => {
       const bio = document.getElementById('bio-input').value.trim();
@@ -728,6 +911,15 @@ async function renderProfile() {
         setTimeout(() => { btn.disabled = false; btn.textContent = 'Сохранить'; }, 1000);
       } catch (e) { alert('Ошибка: ' + e.message); btn.disabled = false; btn.textContent = 'Сохранить'; }
     };
+    document.querySelectorAll('.color-swatch').forEach(sw => {
+      sw.onclick = async () => {
+        const color = sw.dataset.color;
+        document.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('active'));
+        sw.classList.add('active');
+        applyBubbleColor(color);
+        try { await api('/api/me/chat-color', { method: 'POST', body: JSON.stringify({ color }) }); haptic('light'); } catch (e) {}
+      };
+    });
   } catch (e) { view().innerHTML = `<div class="empty">Ошибка: ${esc(e.message)}</div>`; }
 }
 
@@ -748,7 +940,7 @@ const renderers = { chats: renderChats, people: renderPeople, profile: renderPro
 function switchTab(name) {
   stopPolling();
   currentChat = null; currentChatUser = null; replyToId = null; pendingPhotoUrl = null;
-  document.querySelectorAll('.react-picker, .modal-backdrop, .attach-menu').forEach(el => el.remove());
+  document.querySelectorAll('.react-picker, .modal-backdrop, .attach-menu, .chat-menu, .emoji-panel').forEach(el => el.remove());
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
   renderers[name]();
 }
@@ -759,6 +951,7 @@ document.querySelectorAll('.tab').forEach(t => { t.onclick = () => switchTab(t.d
   try {
     const { user } = await api('/api/me');
     meUser = user;
+    applyBubbleColor(user.chat_color || '');
     const params = new URLSearchParams(window.location.search);
     const chatParam = params.get('chat');
     if (chatParam) openChat(parseInt(chatParam));
