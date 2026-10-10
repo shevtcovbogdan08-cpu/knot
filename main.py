@@ -718,9 +718,9 @@ def create_app():
     app.router.add_get("/api/users/{user_id}", api_user_detail)
     app.router.add_post("/api/users/{user_id}/follow", api_follow)
 
+    # ВАЖНО: index.html теперь ищется в КОРНЕ репозитория (рядом с main.py)
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    public_dir = os.path.join(base_dir, "public")
-    index_file = os.path.join(public_dir, "index.html")
+    index_file = os.path.join(base_dir, "index.html")
 
     async def index(request):
         if not os.path.exists(index_file):
@@ -728,7 +728,7 @@ def create_app():
         return web.FileResponse(index_file, headers=NO_CACHE_HEADERS)
 
     async def favicon(request):
-        ico = os.path.join(public_dir, "favicon.ico")
+        ico = os.path.join(base_dir, "favicon.ico")
         if os.path.exists(ico):
             return web.FileResponse(ico, headers=NO_CACHE_HEADERS)
         return web.Response(status=204, headers=NO_CACHE_HEADERS)
@@ -736,8 +736,6 @@ def create_app():
     app.router.add_get("/", index)
     app.router.add_get("/favicon.ico", favicon)
     app.router.add_static("/uploads/", path=UPLOAD_DIR, name="uploads")
-    if os.path.isdir(public_dir):
-        app.router.add_static("/static/", path=public_dir, name="static")
 
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
