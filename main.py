@@ -21,6 +21,7 @@ from aiohttp import web
 # ============ НАСТРОЙКИ ============
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 WEBAPP_URL = os.getenv("WEBAPP_URL", "")
+WEBAPP_MENU_URL = (WEBAPP_URL + "?v=3") if WEBAPP_URL else ""
 WEBHOOK_PATH = "/webhook"
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "knot-secret-2026")
 PORT = int(os.getenv("PORT", 3000))
@@ -621,7 +622,7 @@ async def api_follow(request):
 # ============ BOT ============
 def open_app_kb():
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="⚡️ Открыть Knot", web_app=WebAppInfo(url=WEBAPP_URL))
+        InlineKeyboardButton(text="⚡️ Открыть Knot", web_app=WebAppInfo(url=WEBAPP_MENU_URL))
     ]])
 
 
@@ -677,7 +678,7 @@ async def on_startup(app):
     try:
         await bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(
-                text="Открыть Knot", web_app=WebAppInfo(url=WEBAPP_URL)
+                text="Открыть Knot", web_app=WebAppInfo(url=WEBAPP_MENU_URL)
             )
         )
     except Exception as e:
@@ -686,6 +687,7 @@ async def on_startup(app):
     me = await bot.get_me()
     logging.info(f"✅ Webhook установлен: {webhook_url}")
     logging.info(f"✅ Бот запущен: @{me.username}")
+    logging.info(f"✅ Mini App URL: {WEBAPP_MENU_URL}")
 
 
 async def on_shutdown(app):
