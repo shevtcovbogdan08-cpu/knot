@@ -46,9 +46,11 @@
     font-size: 15px; line-height: 1.5;
     white-space: pre-wrap; word-wrap: break-word;
   }
-  .post-actions {
-    display: flex; gap: 16px; margin-top: 10px; align-items: center;
+  .post-photo {
+    width: 100%; border-radius: 12px; margin-top: 10px;
+    display: block; max-height: 500px; object-fit: cover;
   }
+  .post-actions { display: flex; gap: 16px; margin-top: 10px; align-items: center; }
   .action-btn {
     background: none; border: none; padding: 4px 0;
     font-size: 14px; cursor: pointer;
@@ -98,7 +100,7 @@
   .tab {
     background: none; border: none;
     color: var(--tg-theme-hint-color, #888);
-    font-size: 11px; padding: 4px 12px;
+    font-size: 11px; padding: 4px 8px;
     display: flex; flex-direction: column; align-items: center; gap: 2px;
     cursor: pointer;
   }
@@ -108,9 +110,7 @@
   .empty { text-align: center; color: var(--tg-theme-hint-color, #888); padding: 40px 20px; font-size: 14px; }
   .loading { text-align: center; padding: 20px; color: var(--tg-theme-hint-color, #888); }
 
-  .switcher {
-    display: flex; gap: 8px; margin-bottom: 14px;
-  }
+  .switcher { display: flex; gap: 8px; margin-bottom: 14px; }
   .switcher button {
     flex: 1; padding: 8px; font-size: 13px;
     background: var(--tg-theme-secondary-bg-color, #f5f5f5);
@@ -161,6 +161,37 @@
     display: flex; gap: 14px; margin-top: 6px;
     font-size: 12px; color: var(--tg-theme-hint-color, #888);
   }
+
+  .search-box {
+    display: flex; gap: 8px; margin-bottom: 14px;
+  }
+  .search-box input {
+    flex: 1; padding: 10px 14px; border-radius: 10px;
+    border: 1px solid var(--tg-theme-hint-color, #ddd);
+    background: var(--tg-theme-bg-color, #fff);
+    color: var(--tg-theme-text-color, #000);
+    font-size: 15px; font-family: inherit;
+  }
+
+  .photo-preview {
+    margin-top: 10px; position: relative;
+  }
+  .photo-preview img {
+    max-width: 100%; border-radius: 10px; display: block;
+  }
+  .photo-preview .remove {
+    position: absolute; top: 6px; right: 6px;
+    background: rgba(0,0,0,0.7); color: #fff;
+    border: none; border-radius: 50%; width: 28px; height: 28px;
+    font-size: 16px; cursor: pointer;
+  }
+  .attach-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: none; border: 1px dashed var(--tg-theme-hint-color, #ddd);
+    color: var(--tg-theme-hint-color, #888);
+    border-radius: 10px; padding: 8px 14px;
+    font-size: 13px; cursor: pointer; margin-top: 10px;
+  }
 </style>
 </head>
 <body>
@@ -186,17 +217,17 @@ tg.expand();
 tg.setHeaderColor('secondary_bg_color');
 
 const INIT_DATA = tg.initData;
-let feedFilter = 'all'; // all | following
+let feedFilter = 'all';
 
 // ===== API =====
 async function api(path, opts = {}) {
+  const headers = { 'X-Init-Data': INIT_DATA };
+  if (!(opts.body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+  }
   const res = await fetch(path, {
     ...opts,
-    headers: {
-      'X-Init-Data': INIT_DATA,
-      'Content-Type': 'application/json',
-      ...(opts.headers || {}),
-    },
+    headers: { ...headers, ...(opts.headers || {}) },
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
@@ -230,7 +261,6 @@ function haptic(type = 'light') {
   else if (type === 'error') tg.HapticFeedback?.notificationOccurred('error');
 }
 
-// ===== Views =====
 const view = () => document.getElementById('view');
 
 function setHeader(showBack = false, title = 'Knot') {
@@ -241,12 +271,11 @@ function setHeader(showBack = false, title = 'Knot') {
     h.innerHTML = `<div class="logo">⚡️</div><div class="title">Knot</div>`;
   }
 }
-
 function setTabsVisible(v) {
   document.getElementById('tabs').style.display = v ? 'flex' : 'none';
 }
 
-// ---------- FEED ----------
+// ===== FEED =====
 async function renderFeed() {
   setHeader(false);
   setTabsVisible(true);
@@ -279,16 +308,22 @@ async function renderFeed() {
 }
 
 function postHtml(p) {
+  const photo = p.photo_url
+    ? `<img class="post-photo" src="${p.photo_url}" alt="">`
+    : '';
   return `
     <div class="post" data-post-id="${p.id}">
       <div class="post-head clickable" onclick="openProfile(${p.user_id})">
-        ${avatarHtml(p)}
+        <div class="avatar" style="${p.photo_url_user ? `background-image:url('${p.photo_url_user}');background-size:cover;` : ''}">
+          ${p.photo_url_user ? '' : escapeHtml((p.first_name||'?')[0].toUpperCase())}
+        </div>
         <div>
           <div class="post-name">${escapeHtml(p.first_name)} ${escapeHtml(p.last_name || '')}</div>
           <div class="post-time">${timeAgo(p.created_at)}</div>
         </div>
       </div>
-      <div class="post-text" onclick="openPost(${p.id})" style="cursor:pointer">${escapeHtml(p.text)}</div>
+      ${p.text ? `<div class="post-text" onclick="openPost(${p.id})" style="cursor:pointer">${escapeHtml(p.text)}</div>` : ''}
+      ${photo ? `<img class="post-photo" src="${photo.replace(/^.*?src=\"|\".*$/g,'').replace('src="','').replace('"','')}" onclick="openPost(${p.id})" style="cursor:pointer">` : ''}
       <div class="post-actions">
         <button class="action-btn ${p.liked_by_me ? 'liked' : ''}" onclick="likePost(${p.id}, this)">
           ${p.liked_by_me ? '❤️' : '🤍'} <span>${p.likes_count}</span>
@@ -296,7 +331,7 @@ function postHtml(p) {
         <button class="action-btn" onclick="openPost(${p.id})">
           💬 <span>${p.comments_count}</span>
         </button>
-        ${p.is_mine ? `<button class="action-btn danger" onclick="deletePost(${p.id})">🗑 Удалить</button>` : ''}
+        ${p.is_mine ? `<button class="action-btn danger" onclick="deletePost(${p.id})">🗑</button>` : ''}
       </div>
     </div>
   `;
@@ -320,7 +355,7 @@ async function deletePost(postId) {
   } catch (e) { alert('Ошибка: ' + e.message); }
 }
 
-// ---------- POST DETAIL ----------
+// ===== POST DETAIL =====
 async function openPost(postId) {
   setHeader(true, 'Пост');
   setTabsVisible(false);
@@ -330,19 +365,20 @@ async function openPost(postId) {
     view().innerHTML = `
       <div class="post">
         <div class="post-head clickable" onclick="openProfile(${post.user_id})">
-          ${avatarHtml(post)}
+          ${avatarHtml({first_name: post.first_name, photo_url: post.photo_url_user})}
           <div>
             <div class="post-name">${escapeHtml(post.first_name)} ${escapeHtml(post.last_name || '')}</div>
             <div class="post-time">${timeAgo(post.created_at)}</div>
           </div>
         </div>
-        <div class="post-text">${escapeHtml(post.text)}</div>
+        ${post.text ? `<div class="post-text">${escapeHtml(post.text)}</div>` : ''}
+        ${post.photo_url ? `<img class="post-photo" src="${post.photo_url}" alt="">` : ''}
         <div class="post-actions">
           <button class="action-btn ${post.liked_by_me ? 'liked' : ''}" onclick="likePost(${post.id}, this)">
             ${post.liked_by_me ? '❤️' : '🤍'} <span>${post.likes_count}</span>
           </button>
           <span class="action-btn">💬 <span>${comments.length}</span></span>
-          ${post.is_mine ? `<button class="action-btn danger" onclick="deletePost(${post.id})">🗑 Удалить</button>` : ''}
+          ${post.is_mine ? `<button class="action-btn danger" onclick="deletePost(${post.id})">🗑</button>` : ''}
         </div>
       </div>
 
@@ -401,54 +437,138 @@ async function deleteComment(commentId) {
   if (!confirm('Удалить комментарий?')) return;
   try {
     await api(`/api/comments/${commentId}`, { method: 'DELETE' });
-    // Перезагрузим текущий пост
     const m = document.querySelector('.post[data-post-id]');
     if (m) openPost(parseInt(m.dataset.postId));
     haptic('success');
   } catch (e) { alert('Ошибка: ' + e.message); }
 }
 
-// ---------- CREATE ----------
+// ===== CREATE (с фото) =====
+let selectedPhotoUrl = null;
+
 async function renderCreate() {
   setHeader(false);
   setTabsVisible(true);
+  selectedPhotoUrl = null;
   view().innerHTML = `
     <div class="composer">
       <textarea id="post-text" placeholder="Что нового?" maxlength="1000"></textarea>
+      <div id="photo-preview"></div>
+      <button class="attach-btn" id="attach-btn">📷 Прикрепить фото</button>
+      <input type="file" id="photo-input" accept="image/*" style="display:none">
       <button class="primary" id="publish">Опубликовать</button>
     </div>
   `;
-  document.getElementById('publish').onclick = async () => {
-    const text = document.getElementById('post-text').value.trim();
-    if (!text) return;
-    const btn = document.getElementById('publish');
-    btn.disabled = true; btn.textContent = 'Публикуем…';
-    try {
-      await api('/api/posts', { method: 'POST', body: JSON.stringify({ text }) });
-      haptic('success');
-      switchTab('feed');
-    } catch (e) {
-      alert('Ошибка: ' + e.message);
-      btn.disabled = false; btn.textContent = 'Опубликовать';
-    }
-  };
+  document.getElementById('attach-btn').onclick = () =>
+    document.getElementById('photo-input').click();
+  document.getElementById('photo-input').onchange = handlePhotoUpload;
+  document.getElementById('publish').onclick = publishPost;
 }
 
-// ---------- PEOPLE ----------
+async function handlePhotoUpload(ev) {
+  const file = ev.target.files[0];
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) {
+    alert('Максимум 5 МБ');
+    return;
+  }
+  const btn = document.getElementById('attach-btn');
+  btn.disabled = true; btn.textContent = '⏳ Загрузка…';
+
+  const fd = new FormData();
+  fd.append('photo', file);
+
+  try {
+    const { photo_url } = await api('/api/upload', { method: 'POST', body: fd });
+    selectedPhotoUrl = photo_url;
+    document.getElementById('photo-preview').innerHTML = `
+      <div class="photo-preview">
+        <img src="${photo_url}" alt="">
+        <button class="remove" onclick="removePhoto()">✕</button>
+      </div>
+    `;
+    btn.textContent = '📷 Заменить фото';
+  } catch (e) {
+    alert('Ошибка загрузки: ' + e.message);
+    btn.textContent = '📷 Прикрепить фото';
+  }
+  btn.disabled = false;
+}
+
+function removePhoto() {
+  selectedPhotoUrl = null;
+  document.getElementById('photo-preview').innerHTML = '';
+  document.getElementById('photo-input').value = '';
+  document.getElementById('attach-btn').textContent = '📷 Прикрепить фото';
+}
+
+async function publishPost() {
+  const text = document.getElementById('post-text').value.trim();
+  if (!text && !selectedPhotoUrl) return;
+  const btn = document.getElementById('publish');
+  btn.disabled = true; btn.textContent = 'Публикуем…';
+  try {
+    await api('/api/posts', {
+      method: 'POST',
+      body: JSON.stringify({ text, photo_url: selectedPhotoUrl }),
+    });
+    haptic('success');
+    switchTab('feed');
+  } catch (e) {
+    alert('Ошибка: ' + e.message);
+    btn.disabled = false; btn.textContent = 'Опубликовать';
+  }
+}
+
+// ===== PEOPLE + SEARCH =====
 async function renderPeople() {
   setHeader(false);
   setTabsVisible(true);
-  view().innerHTML = '<div class="loading">Загрузка…</div>';
+  view().innerHTML = `
+    <div class="search-box">
+      <input id="search-input" placeholder="🔍 Поиск по имени или @username">
+    </div>
+    <div id="people-body" class="loading">Загрузка…</div>
+  `;
+  const input = document.getElementById('search-input');
+  let timer;
+  input.oninput = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => searchUsers(input.value.trim()), 300);
+  };
+  loadUsers();
+}
+
+async function loadUsers() {
   try {
     const { users } = await api('/api/users');
-    if (!users.length) {
-      view().innerHTML = '<div class="empty">Пока никого нет</div>';
-      return;
-    }
-    view().innerHTML = users.map(userRowHtml).join('');
+    renderUsersList(users);
   } catch (e) {
-    view().innerHTML = `<div class="empty">Ошибка: ${escapeHtml(e.message)}</div>`;
+    document.getElementById('people-body').innerHTML =
+      `<div class="empty">Ошибка: ${escapeHtml(e.message)}</div>`;
   }
+}
+
+async function searchUsers(q) {
+  if (q.length < 2) return loadUsers();
+  try {
+    const { users } = await api('/api/search?q=' + encodeURIComponent(q));
+    renderUsersList(users, q);
+  } catch (e) {
+    document.getElementById('people-body').innerHTML =
+      `<div class="empty">Ошибка: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function renderUsersList(users, query = '') {
+  const body = document.getElementById('people-body');
+  if (!users.length) {
+    body.className = 'empty';
+    body.innerHTML = query ? 'Никого не найдено' : 'Пока никого нет';
+    return;
+  }
+  body.className = '';
+  body.innerHTML = users.map(userRowHtml).join('');
 }
 
 function userRowHtml(u) {
@@ -480,7 +600,7 @@ async function followUser(userId, btn) {
   } catch (e) { alert('Ошибка: ' + e.message); }
 }
 
-// ---------- PROFILE ----------
+// ===== MY PROFILE =====
 async function renderProfile() {
   setHeader(false);
   setTabsVisible(true);
@@ -493,29 +613,52 @@ async function renderProfile() {
     view().innerHTML = `
       <div class="profile-head">
         ${avatarHtml(user)}
-        <div>
+        <div style="flex:1">
           <div style="font-weight:700;font-size:17px">${escapeHtml(user.first_name)} ${escapeHtml(user.last_name || '')}</div>
           <div style="color:var(--tg-theme-hint-color);font-size:13px;margin-top:2px">
             ${user.username ? '@' + escapeHtml(user.username) : 'без username'}
           </div>
+          ${user.bio ? `<div style="font-size:13px;margin-top:6px">${escapeHtml(user.bio)}</div>` : ''}
         </div>
       </div>
-      <div style="font-weight:600;margin:0 4px 8px">Мои посты (${posts.length})</div>
+      <div class="composer">
+        <div style="font-size:13px;color:var(--tg-theme-hint-color);margin-bottom:6px">О себе</div>
+        <textarea id="bio-input" placeholder="Расскажи о себе…" maxlength="200" style="min-height:50px">${escapeHtml(user.bio || '')}</textarea>
+        <button class="primary" id="save-bio">Сохранить</button>
+      </div>
+      <div style="font-weight:600;margin:14px 4px 8px">Мои посты (${posts.length})</div>
       ${posts.length ? posts.map(postHtml).join('') : '<div class="empty">У тебя пока нет постов</div>'}
     `;
+    document.getElementById('save-bio').onclick = async () => {
+      const bio = document.getElementById('bio-input').value.trim();
+      const btn = document.getElementById('save-bio');
+      btn.disabled = true; btn.textContent = 'Сохраняем…';
+      try {
+        await api('/api/me/bio', { method: 'POST', body: JSON.stringify({ bio }) });
+        btn.textContent = 'Сохранено ✓';
+        haptic('success');
+        setTimeout(() => { btn.disabled = false; btn.textContent = 'Сохранить'; }, 1000);
+      } catch (e) {
+        alert('Ошибка: ' + e.message);
+        btn.disabled = false; btn.textContent = 'Сохранить';
+      }
+    };
   } catch (e) {
     view().innerHTML = `<div class="empty">Ошибка: ${escapeHtml(e.message)}</div>`;
   }
 }
 
-// ---------- OTHER PROFILE ----------
+// ===== OTHER PROFILE =====
 async function openProfile(userId) {
   setHeader(true, 'Профиль');
   setTabsVisible(false);
   view().innerHTML = '<div class="loading">Загрузка…</div>';
   try {
-    const { user, posts } = await api(`/api/users/${userId}`);
-    const isMe = user.id === (await api('/api/me')).user.id;
+    const [{ user, posts }, meResp] = await Promise.all([
+      api(`/api/users/${userId}`),
+      api('/api/me'),
+    ]);
+    const isMe = user.id === meResp.user.id;
     view().innerHTML = `
       <div class="profile-head">
         ${avatarHtml(user)}
@@ -524,6 +667,7 @@ async function openProfile(userId) {
           <div style="color:var(--tg-theme-hint-color);font-size:13px;margin-top:2px">
             ${user.username ? '@' + escapeHtml(user.username) : 'без username'}
           </div>
+          ${user.bio ? `<div style="font-size:13px;margin-top:6px">${escapeHtml(user.bio)}</div>` : ''}
           <div class="profile-stats">
             <span><b>${user.followers_count}</b> подписчиков</span>
             <span><b>${user.following_count}</b> подписок</span>
@@ -553,13 +697,8 @@ async function openProfile(userId) {
   }
 }
 
-// ---------- TABS ----------
-const renderers = {
-  feed: renderFeed,
-  create: renderCreate,
-  people: renderPeople,
-  profile: renderProfile,
-};
+// ===== TABS =====
+const renderers = { feed: renderFeed, create: renderCreate, people: renderPeople, profile: renderProfile };
 
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach(t =>
@@ -571,7 +710,6 @@ document.querySelectorAll('.tab').forEach(t => {
   t.onclick = () => switchTab(t.dataset.view);
 });
 
-// ---------- Init ----------
 switchTab('feed');
 </script>
 </body>
